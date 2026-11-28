@@ -221,6 +221,71 @@ pub fn tool_definitions() -> Value {
             }
         },
         {
+            "name": "get_directory_tree",
+            "description": "Return a depth-limited, size-pruned directory tree from the cached scan arena for an instant bird's-eye view of the heaviest branches in one tool call.",
+            "annotations": {
+                "readOnlyHint": true,
+                "destructiveHint": false,
+                "openWorldHint": false
+            },
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "path": { "type": "string", "description": "Optional directory path (uses cached scan root if omitted)" },
+                    "max_depth": { "type": "integer", "minimum": 1, "maximum": 6, "description": "Maximum tree depth to expand (default 3)" },
+                    "min_percent": { "type": "number", "minimum": 0.0, "maximum": 100.0, "description": "Skip entries smaller than this percentage of the inspected root (default 1.0)" },
+                    "max_children": { "type": "integer", "minimum": 1, "maximum": 50, "description": "Maximum children per directory level (default 10)" },
+                    "metric": { "type": "string", "enum": ["disk", "logical"], "description": "Size metric (default disk)" }
+                }
+            }
+        },
+        {
+            "name": "get_path_details",
+            "description": "Inspect detailed metadata for a specific file or folder in the cached scan (disk vs. logical size, file count, category, bloat reason, flags, modified time, and breadcrumbs).",
+            "annotations": {
+                "readOnlyHint": true,
+                "destructiveHint": false,
+                "openWorldHint": false
+            },
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "path": { "type": "string", "description": "Path to inspect (supports ~/ and relative paths)" },
+                    "metric": { "type": "string", "enum": ["disk", "logical"] }
+                },
+                "required": ["path"]
+            }
+        },
+        {
+            "name": "get_scan_warnings",
+            "description": "List permission-denied or skipped path warnings recorded during the last scan so you know if storage totals may be incomplete.",
+            "annotations": {
+                "readOnlyHint": true,
+                "destructiveHint": false,
+                "openWorldHint": false
+            },
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "offset": { "type": "integer", "minimum": 0, "description": "Pagination offset (default 0)" },
+                    "limit": { "type": "integer", "minimum": 1, "maximum": 500, "description": "Maximum warnings to return (default 100)" }
+                }
+            }
+        },
+        {
+            "name": "clear_cache",
+            "description": "Clear the in-memory cached scan arena to release RAM.",
+            "annotations": {
+                "readOnlyHint": true,
+                "destructiveHint": false,
+                "openWorldHint": false
+            },
+            "inputSchema": {
+                "type": "object",
+                "properties": {}
+            }
+        },
+        {
             "name": "trash_paths",
             "description": "Safely move files or directories to the OS Trash / Recycle Bin (protected paths blocked) with optional dry-run preview and incremental cache update.",
             "annotations": {

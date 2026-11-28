@@ -85,9 +85,13 @@ mod tests {
         let tools_resp: Value =
             serde_json::from_str(&server.handle_line(&tools_req.to_string()).unwrap()).unwrap();
         let tools = tools_resp["result"]["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 10);
+        assert_eq!(tools.len(), 14);
         assert!(tools.iter().any(|t| t["name"] == "list_children"));
         assert!(tools.iter().any(|t| t["name"] == "get_cache_status"));
+        assert!(tools.iter().any(|t| t["name"] == "get_directory_tree"));
+        assert!(tools.iter().any(|t| t["name"] == "get_path_details"));
+        assert!(tools.iter().any(|t| t["name"] == "get_scan_warnings"));
+        assert!(tools.iter().any(|t| t["name"] == "clear_cache"));
 
         // Resources list & read
         let res_req = json!({ "jsonrpc": "2.0", "id": 11, "method": "resources/list" });
@@ -218,6 +222,57 @@ mod tests {
             "node_modules"
         );
 
+        // 4b. Directory tree
+        let tree_req = json!({
+            "jsonrpc": "2.0",
+            "id": 231,
+            "method": "tools/call",
+            "params": {
+                "name": "get_directory_tree",
+                "arguments": { "max_depth": 2, "min_percent": 0.0, "metric": "logical" }
+            }
+        });
+        let tree_resp: Value =
+            serde_json::from_str(&server.handle_line(&tree_req.to_string()).unwrap()).unwrap();
+        assert_eq!(tree_resp["result"]["isError"], false);
+        assert_eq!(
+            tree_resp["result"]["structuredContent"]["tree"]["children"]
+                .as_array()
+                .unwrap()
+                .len(),
+            3
+        );
+
+        // 4c. Path details
+        let details_req = json!({
+            "jsonrpc": "2.0",
+            "id": 232,
+            "method": "tools/call",
+            "params": {
+                "name": "get_path_details",
+                "arguments": { "path": sub_nm.to_string_lossy(), "metric": "logical" }
+            }
+        });
+        let details_resp: Value =
+            serde_json::from_str(&server.handle_line(&details_req.to_string()).unwrap()).unwrap();
+        assert_eq!(details_resp["result"]["isError"], false);
+        assert_eq!(
+            details_resp["result"]["structuredContent"]["is_bloat_dir"],
+            true
+        );
+
+        // 4d. Scan warnings
+        let warn_req = json!({
+            "jsonrpc": "2.0",
+            "id": 233,
+            "method": "tools/call",
+            "params": { "name": "get_scan_warnings", "arguments": {} }
+        });
+        let warn_resp: Value =
+            serde_json::from_str(&server.handle_line(&warn_req.to_string()).unwrap()).unwrap();
+        assert_eq!(warn_resp["result"]["isError"], false);
+        assert_eq!(warn_resp["result"]["structuredContent"]["total"], 0);
+
         // 5. Dry-run trash paths
         let dry_req = json!({
             "jsonrpc": "2.0",
@@ -236,6 +291,21 @@ mod tests {
         assert_eq!(dry_resp["result"]["isError"], false);
         assert_eq!(dry_resp["result"]["structuredContent"]["dry_run"], true);
         assert!(file_a.exists()); // Dry run did not delete!
+
+        // 6. Clear cache
+        let clear_req = json!({
+            "jsonrpc": "2.0",
+            "id": 25,
+            "method": "tools/call",
+            "params": { "name": "clear_cache", "arguments": {} }
+        });
+        let clear_resp: Value =
+            serde_json::from_str(&server.handle_line(&clear_req.to_string()).unwrap()).unwrap();
+        assert_eq!(clear_resp["result"]["structuredContent"]["cleared"], true);
+
+        let cache_after: Value =
+            serde_json::from_str(&server.handle_line(&cache_req.to_string()).unwrap()).unwrap();
+        assert_eq!(cache_after["result"]["structuredContent"]["cached"], false);
     }
 
     #[test]
