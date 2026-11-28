@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { onMount } from 'svelte';
   import { open } from '@tauri-apps/plugin-dialog';
   import {
     FolderOpen,
@@ -13,6 +14,7 @@
   } from '@lucide/svelte';
   import type { QuickTarget, VolumeInfo } from '../lib/types';
   import { formatBytes } from '../lib/format';
+  import { getAppVersion } from '../lib/ipc';
 
   interface Props {
     volumes: VolumeInfo[];
@@ -22,6 +24,15 @@
   }
 
   let { volumes, quickTargets, onScan, onOpenMcp }: Props = $props();
+  let appVersion = $state<string>('');
+
+  onMount(async () => {
+    try {
+      appVersion = await getAppVersion();
+    } catch {
+      // ignore outside Tauri runtime
+    }
+  });
 
   async function pickFolder() {
     const selected = await open({
@@ -52,6 +63,13 @@
             class="h-10 w-10 rounded-xl border border-zinc-700/70 shadow-lg shadow-cyan-500/20"
           />
           <h1 class="text-2xl font-semibold tracking-tight text-zinc-50">Fossil</h1>
+          {#if appVersion}
+            <span
+              class="rounded-full border border-zinc-700/80 bg-zinc-900 px-2 py-0.5 font-mono text-[11px] font-medium text-zinc-300"
+            >
+              v{appVersion}
+            </span>
+          {/if}
           <span
             class="rounded-full border border-cyan-500/30 bg-cyan-500/10 px-2.5 py-0.5 text-[11px] font-medium text-cyan-300"
           >

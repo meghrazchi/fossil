@@ -179,6 +179,10 @@ All Fossil MCP tools provide **Tool Annotations** (`readOnlyHint`, `destructiveH
 | **`get_bloat_dirs`**         | `readOnlyHint: true`    | Finds regeneratable build/cache directories (`node_modules`, `target`, `.venv`, `DerivedData`).               |
 | **`list_volumes`**           | `readOnlyHint: true`    | Lists mounted disks, filesystems, and common user target folders with usage stats.                            |
 | **`get_cache_status`**       | `readOnlyHint: true`    | Returns cached root path, total files/nodes, scan duration, and memory metrics.                               |
+| **`get_directory_tree`**     | `readOnlyHint: true`    | Returns a depth-limited, size-pruned tree of the heaviest branches in a single call.                          |
+| **`get_path_details`**       | `readOnlyHint: true`    | Inspects detailed metadata for a path (disk vs. logical size, category, bloat reason, flags, breadcrumbs).    |
+| **`get_scan_warnings`**      | `readOnlyHint: true`    | Lists permission-denied or skipped paths from the last scan so you know if totals may be incomplete.          |
+| **`clear_cache`**            | `readOnlyHint: true`    | Clears the in-memory cached scan arena to release RAM.                                                        |
 | **`trash_paths`**            | `destructiveHint: true` | Safely moves files or directories to the OS Trash (protected system paths blocked). Supports `dry_run: true`. |
 | **`reveal_in_file_manager`** | `readOnlyHint: true`    | Highlights a file or folder in Finder, File Explorer, or Linux file manager.                                  |
 

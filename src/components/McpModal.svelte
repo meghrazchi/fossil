@@ -1,7 +1,14 @@
 <script lang="ts">
-  import { Bot, Check, Copy, Terminal, Trash2, X } from '@lucide/svelte';
-  import { getMcpClientStatuses, installMcpClient, uninstallMcpClient } from '../lib/ipc';
-  import type { McpClientStatus } from '../lib/types';
+  import { Bot, Check, Copy, Play, Square, Terminal, Trash2, X } from '@lucide/svelte';
+  import {
+    getMcpClientStatuses,
+    getMcpHttpStatus,
+    installMcpClient,
+    startMcpHttpServer,
+    stopMcpHttpServer,
+    uninstallMcpClient,
+  } from '../lib/ipc';
+  import type { McpClientStatus, McpHttpStatus } from '../lib/types';
 
   interface Props {
     open: boolean;
@@ -11,10 +18,16 @@
   let { open, onclose }: Props = $props();
 
   let statuses = $state<McpClientStatus[]>([]);
+  let httpStatus = $state<McpHttpStatus>({
+    running: false,
+    port: 7742,
+    read_only: true,
+  });
+  let httpReadOnly = $state(true);
   let loading = $state(false);
   let actionMessage = $state<string | null>(null);
   let activeTab = $state<'local' | 'chatgpt' | 'manual'>('local');
-  let copiedSnippet = $state(false);
+  let copiedKey = $state<string | null>(null);
 
   const manualSnippet = `{
   "mcpServers": {
@@ -28,7 +41,10 @@
   async function loadStatuses() {
     loading = true;
     try {
-      statuses = await getMcpClientStatuses();
+      const [clients, http] = await Promise.all([getMcpClientStatuses(), getMcpHttpStatus()]);
+      statuses = clients;
+      httpStatus = http;
+      httpReadOnly = http.read_only;
     } catch (err) {
       console.error('Failed to load MCP client statuses:', err);
     } finally {
@@ -42,6 +58,22 @@
       actionMessage = null;
     }
   });
+
+  async function handleToggleHttp() {
+    loading = true;
+    actionMessage = null;
+    try {
+      if (httpStatus.running) {
+        httpStatus = await stopMcpHttpServer();
+      } else {
+        httpStatus = await startMcpHttpServer(httpStatus.port || 7742, httpReadOnly);
+      }
+    } catch (err) {
+      actionMessage = `Error: ${String(err)}`;
+    } finally {
+      loading = false;
+    }
+  }
 
   async function handleInstall(key: string) {
     loading = true;
@@ -71,12 +103,12 @@
     }
   }
 
-  async function copyToClipboard(text: string) {
+  async function copyToClipboard(text: string, key = 'snippet') {
     try {
       await navigator.clipboard.writeText(text);
-      copiedSnippet = true;
+      copiedKey = key;
       setTimeout(() => {
-        copiedSnippet = false;
+        if (copiedKey === key) copiedKey = null;
       }, 2000);
     } catch (e) {
       console.error('Failed to copy', e);
@@ -219,19 +251,84 @@
           </div>
         {:else if activeTab === 'chatgpt'}
           <div class="space-y-3 text-xs text-zinc-300">
-            <div class="rounded-xl border border-zinc-800 bg-zinc-900/60 p-4 space-y-2">
-              <h3 class="font-semibold text-zinc-100 flex items-center gap-2">
-                <span
-                  class="flex h-5 w-5 items-center justify-center rounded-full bg-emerald-500/20 text-emerald-400 text-[10px]"
-                  >1</span
+            <div class="rounded-xl border border-zinc-800 bg-zinc-900/60 p-4 space-y-3">
+              <div class="flex items-center justify-between gap-3">
+                <div>
+                  <h3 class="font-semibold text-zinc-100 flex items-center gap-2">
+                    <span
+                      class="flex h-5 w-5 items-center justify-center rounded-full bg-emerald-500/20 text-emerald-400 text-[10px]"
+                      >1</span
+                    >
+                    Embedded Streamable HTTP Server
+                    {#if httpStatus.running}
+                      <span
+                        class="inline-flex items-center gap-1 rounded-full bg-emerald-500/10 px-2 py-0.5 text-[10px] font-medium text-emerald-400 border border-emerald-500/20"
+                      >
+                        Running
+                      </span>
+                    {/if}
+                  </h3>
+                  <p class="mt-1 text-zinc-400 text-[11px]">
+                    Start directly inside Fossil Desktop (shares your live scanned drive cache with
+                    ChatGPT).
+                  </p>
+                </div>
+
+                <div class="flex items-center gap-2 shrink-0">
+                  <label class="inline-flex items-center gap-1.5 text-[11px] text-zinc-400">
+                    <input
+                      type="checkbox"
+                      bind:checked={httpReadOnly}
+                      disabled={httpStatus.running || loading}
+                      class="rounded border-zinc-700 bg-zinc-900 accent-purple-500"
+                    />
+                    Read-only
+                  </label>
+                  <button
+                    onclick={handleToggleHttp}
+                    disabled={loading}
+                    class="cursor-pointer inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium text-white transition {httpStatus.running
+                      ? 'bg-rose-600 hover:bg-rose-500'
+                      : 'bg-emerald-600 hover:bg-emerald-500'}"
+                  >
+                    {#if httpStatus.running}
+                      <Square class="h-3 w-3 fill-current" />
+                      Stop
+                    {:else}
+                      <Play class="h-3 w-3 fill-current" />
+                      Start
+                    {/if}
+                  </button>
+                </div>
+              </div>
+
+              {#if httpStatus.running && httpStatus.url && httpStatus.token}
+                <div
+                  class="space-y-2 rounded-lg border border-zinc-800 bg-zinc-950 p-3 font-mono text-[11px]"
                 >
-                Start Streamable HTTP Server
-              </h3>
-              <p class="text-zinc-400 text-[11px]">
-                Run Fossil's authenticated Streamable HTTP MCP server in your terminal:
-              </p>
-              <pre
-                class="rounded-lg bg-zinc-950 p-2.5 font-mono text-[11px] text-emerald-400 border border-zinc-800/80">fossil mcp serve --http --port 7742</pre>
+                  <div class="flex items-center justify-between gap-2">
+                    <span class="truncate text-emerald-400">URL: {httpStatus.url}</span>
+                    <button
+                      onclick={() => copyToClipboard(httpStatus.url ?? '', 'url')}
+                      class="cursor-pointer shrink-0 rounded bg-zinc-800 px-2 py-0.5 text-[10px] text-zinc-300 hover:bg-zinc-700"
+                    >
+                      {copiedKey === 'url' ? 'Copied' : 'Copy'}
+                    </button>
+                  </div>
+                  <div class="flex items-center justify-between gap-2">
+                    <span class="truncate text-purple-300">Token: {httpStatus.token}</span>
+                    <button
+                      onclick={() => copyToClipboard(httpStatus.token ?? '', 'token')}
+                      class="cursor-pointer shrink-0 rounded bg-zinc-800 px-2 py-0.5 text-[10px] text-zinc-300 hover:bg-zinc-700"
+                    >
+                      {copiedKey === 'token' ? 'Copied' : 'Copy'}
+                    </button>
+                  </div>
+                </div>
+              {:else}
+                <pre
+                  class="rounded-lg bg-zinc-950 p-2.5 font-mono text-[11px] text-zinc-400 border border-zinc-800/80">Or run from CLI: fossil mcp serve --http --port 7742</pre>
+              {/if}
             </div>
 
             <div class="rounded-xl border border-zinc-800 bg-zinc-900/60 p-4 space-y-2">
@@ -284,10 +381,10 @@
               <pre
                 class="rounded-xl bg-zinc-900 p-3.5 font-mono text-xs text-zinc-200 border border-zinc-800 overflow-x-auto">{manualSnippet}</pre>
               <button
-                onclick={() => copyToClipboard(manualSnippet)}
+                onclick={() => copyToClipboard(manualSnippet, 'snippet')}
                 class="cursor-pointer absolute top-2.5 right-2.5 inline-flex items-center gap-1 rounded-md bg-zinc-800 px-2 py-1 text-[11px] text-zinc-300 hover:bg-zinc-700 transition"
               >
-                {#if copiedSnippet}
+                {#if copiedKey === 'snippet'}
                   <Check class="h-3 w-3 text-emerald-400" />
                   <span class="text-emerald-400">Copied</span>
                 {:else}

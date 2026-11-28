@@ -68,6 +68,14 @@ export interface McpClientStatus {
   config_path?: string;
 }
 
+export interface McpHttpStatus {
+  running: boolean;
+  url?: string;
+  token?: string;
+  port: number;
+  read_only: boolean;
+}
+
 export interface NodeItem {
   id: number;
   parent: number;

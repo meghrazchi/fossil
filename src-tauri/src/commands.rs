@@ -9,21 +9,31 @@ use fossil_core::ops;
 use fossil_core::scanner::{self, ScanOptions, ScanProgress};
 use fossil_core::treemap;
 use fossil_core::volumes::{self, QuickTarget, VolumeInfo};
-use parking_lot::RwLock;
+use parking_lot::{Mutex, RwLock};
 use serde::Serialize;
 use tauri::State;
 use tauri::ipc::{Channel, Response};
 
+pub struct McpHttpHandle {
+    pub stop_signal: Arc<AtomicBool>,
+    pub url: String,
+    pub token: String,
+    pub port: u16,
+    pub read_only: bool,
+}
+
 pub struct AppState {
-    pub arena: RwLock<Option<FileArena>>,
+    pub arena: Arc<RwLock<Option<FileArena>>>,
     pub cancel_token: RwLock<Option<Arc<AtomicBool>>>,
+    pub mcp_http: Mutex<Option<McpHttpHandle>>,
 }
 
 impl Default for AppState {
     fn default() -> Self {
         Self {
-            arena: RwLock::new(None),
+            arena: Arc::new(RwLock::new(None)),
             cancel_token: RwLock::new(None),
+            mcp_http: Mutex::new(None),
         }
     }
 }
@@ -439,4 +449,134 @@ pub fn uninstall_mcp_client(client: String) -> Result<String, String> {
     let target = fossil_mcp::ClientTarget::parse(&client)
         .ok_or_else(|| format!("Unknown client '{client}'"))?;
     fossil_mcp::uninstall_client(target)
+}
+
+#[tauri::command]
+pub fn get_app_version() -> String {
+    env!("CARGO_PKG_VERSION").to_owned()
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct McpHttpStatus {
+    pub running: bool,
+    pub url: Option<String>,
+    pub token: Option<String>,
+    pub port: u16,
+    pub read_only: bool,
+}
+
+#[tauri::command]
+pub fn get_mcp_http_status(state: State<'_, AppState>) -> McpHttpStatus {
+    let guard = state.mcp_http.lock();
+    if let Some(ref handle) = *guard {
+        McpHttpStatus {
+            running: true,
+            url: Some(handle.url.clone()),
+            token: Some(handle.token.clone()),
+            port: handle.port,
+            read_only: handle.read_only,
+        }
+    } else {
+        McpHttpStatus {
+            running: false,
+            url: None,
+            token: None,
+            port: 7742,
+            read_only: true,
+        }
+    }
+}
+
+#[tauri::command]
+pub fn start_mcp_http_server(
+    port: Option<u16>,
+    read_only: Option<bool>,
+    state: State<'_, AppState>,
+) -> Result<McpHttpStatus, String> {
+    let mut guard = state.mcp_http.lock();
+    if let Some(ref existing) = *guard {
+        return Ok(McpHttpStatus {
+            running: true,
+            url: Some(existing.url.clone()),
+            token: Some(existing.token.clone()),
+            port: existing.port,
+            read_only: existing.read_only,
+        });
+    }
+
+    let listen_port = port.unwrap_or(7742);
+    let ro = read_only.unwrap_or(true);
+    let bind_addr: std::net::SocketAddr = format!("127.0.0.1:{listen_port}")
+        .parse()
+        .map_err(|e| format!("Invalid bind port {listen_port}: {e}"))?;
+
+    // Verify port is bindable before spawning the background thread
+    std::net::TcpListener::bind(bind_addr)
+        .map_err(|e| format!("Port {listen_port} is unavailable: {e}"))?;
+
+    let token = fossil_mcp::generate_auth_token();
+    let url = format!("http://127.0.0.1:{listen_port}/mcp");
+    let stop_signal = Arc::new(AtomicBool::new(false));
+    let stop_clone = Arc::clone(&stop_signal);
+
+    let policy = fossil_mcp::ServerSecurityPolicy::new(ro, vec![]);
+    let mcp_server = Arc::new(fossil_mcp::McpServer::with_shared_arena(
+        policy,
+        Arc::clone(&state.arena),
+    ));
+    let options = fossil_mcp::HttpOptions {
+        bind_addr,
+        token: Some(token.clone()),
+        allowed_hosts: vec![
+            "127.0.0.1".to_owned(),
+            "localhost".to_owned(),
+            "::1".to_owned(),
+        ],
+        allowed_origins: vec!["*".to_owned()],
+    };
+
+    std::thread::spawn(move || {
+        if let Err(err) = fossil_mcp::run_http_server(mcp_server, options, stop_clone) {
+            eprintln!("Embedded Fossil MCP HTTP server stopped with error: {err}");
+        }
+    });
+
+    *guard = Some(McpHttpHandle {
+        stop_signal,
+        url: url.clone(),
+        token: token.clone(),
+        port: listen_port,
+        read_only: ro,
+    });
+
+    Ok(McpHttpStatus {
+        running: true,
+        url: Some(url),
+        token: Some(token),
+        port: listen_port,
+        read_only: ro,
+    })
+}
+
+#[tauri::command]
+pub fn stop_mcp_http_server(state: State<'_, AppState>) -> McpHttpStatus {
+    let mut guard = state.mcp_http.lock();
+    if let Some(handle) = guard.take() {
+        handle.stop_signal.store(true, Ordering::Relaxed);
+        McpHttpStatus {
+            running: false,
+            url: None,
+            token: None,
+            port: handle.port,
+            read_only: handle.read_only,
+        }
+    } else {
+        McpHttpStatus {
+            running: false,
+            url: None,
+            token: None,
+            port: 7742,
+            read_only: true,
+        }
+    }
 }

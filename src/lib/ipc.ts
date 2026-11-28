@@ -215,3 +215,25 @@ export async function installMcpClient(client: string): Promise<string> {
 export async function uninstallMcpClient(client: string): Promise<string> {
   return invoke<string>('uninstall_mcp_client', { client });
 }
+
+export async function getAppVersion(): Promise<string> {
+  return invoke<string>('get_app_version');
+}
+
+export async function getMcpHttpStatus(): Promise<import('./types').McpHttpStatus> {
+  return invoke<import('./types').McpHttpStatus>('get_mcp_http_status');
+}
+
+export async function startMcpHttpServer(
+  port?: number,
+  readOnly?: boolean,
+): Promise<import('./types').McpHttpStatus> {
+  return invoke<import('./types').McpHttpStatus>('start_mcp_http_server', {
+    port,
+    readOnly,
+  });
+}
+
+export async function stopMcpHttpServer(): Promise<import('./types').McpHttpStatus> {
+  return invoke<import('./types').McpHttpStatus>('stop_mcp_http_server');
+}

@@ -3,8 +3,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use fossil_core::arena::{FileArena, NodeId, SizeMetric};
-use fossil_core::classify::FileCategory;
+use fossil_core::arena::{FileArena, NodeFlags, NodeId, SizeMetric};
+use fossil_core::classify::{FileCategory, bloat_dir_reason};
 use fossil_core::grouping::{self, GroupBy, SortField};
 use fossil_core::ops;
 use fossil_core::scanner::{self, ScanOptions};
@@ -69,7 +69,7 @@ impl ServerSecurityPolicy {
 }
 
 pub struct McpServer {
-    arena: RwLock<Option<FileArena>>,
+    arena: Arc<RwLock<Option<FileArena>>>,
     cached_timestamp_ms: RwLock<u64>,
     cancel_token: Arc<AtomicBool>,
     policy: ServerSecurityPolicy,
@@ -85,8 +85,16 @@ impl Default for McpServer {
 impl McpServer {
     #[must_use]
     pub fn new(policy: ServerSecurityPolicy) -> Self {
+        Self::with_shared_arena(policy, Arc::new(RwLock::new(None)))
+    }
+
+    #[must_use]
+    pub fn with_shared_arena(
+        policy: ServerSecurityPolicy,
+        arena: Arc<RwLock<Option<FileArena>>>,
+    ) -> Self {
         Self {
-            arena: RwLock::new(None),
+            arena,
             cached_timestamp_ms: RwLock::new(0),
             cancel_token: Arc::new(AtomicBool::new(false)),
             policy,
@@ -228,6 +236,10 @@ impl McpServer {
             "get_bloat_dirs" => self.tool_get_bloat_dirs(args),
             "list_volumes" => self.tool_list_volumes(),
             "get_cache_status" => self.tool_get_cache_status(),
+            "get_directory_tree" => self.tool_get_directory_tree(args),
+            "get_path_details" => self.tool_get_path_details(args),
+            "get_scan_warnings" => self.tool_get_scan_warnings(args),
+            "clear_cache" => self.tool_clear_cache(),
             "trash_paths" => self.tool_trash_paths(args),
             "reveal_in_file_manager" => self.tool_reveal(args),
             _ => Err(format!("Unknown tool: {name}")),
@@ -777,6 +789,216 @@ impl McpServer {
         }
     }
 
+    fn tool_get_directory_tree(&self, args: &Value) -> Result<(String, Value), String> {
+        let path = args.get("path").and_then(Value::as_str);
+        let max_depth = args
+            .get("max_depth")
+            .and_then(Value::as_u64)
+            .map_or(3, |d| d as usize)
+            .clamp(1, 6);
+        let min_percent = args
+            .get("min_percent")
+            .and_then(Value::as_f64)
+            .unwrap_or(1.0)
+            .clamp(0.0, 100.0);
+        let max_children = args
+            .get("max_children")
+            .and_then(Value::as_u64)
+            .map_or(10, |c| c as usize)
+            .clamp(1, 50);
+        let metric = parse_metric(args.get("metric").and_then(Value::as_str))?;
+
+        let root_id = self.resolve_arena_root(path)?;
+        let guard = self.arena.read();
+        let arena = guard.as_ref().ok_or("No scanned directory in cache")?;
+
+        let total_size = arena.nodes[root_id as usize].size(metric);
+        let min_bytes = ((total_size as f64) * (min_percent / 100.0)) as u64;
+        let tree = build_tree_node(
+            arena,
+            root_id,
+            metric,
+            total_size,
+            min_bytes,
+            0,
+            max_depth,
+            max_children,
+        );
+
+        let root_path = if root_id == 0 {
+            arena.root_path.to_string_lossy().into_owned()
+        } else {
+            arena.full_path(root_id).to_string_lossy().into_owned()
+        };
+
+        let summary_text = format!(
+            "Directory tree for '{}' (total: {}, max_depth: {}, min_percent: {:.1}%)",
+            root_path,
+            format_bytes(total_size),
+            max_depth,
+            min_percent
+        );
+
+        let payload = json!({
+            "root_path": root_path,
+            "total_bytes": total_size,
+            "max_depth": max_depth,
+            "min_percent": min_percent,
+            "tree": tree
+        });
+
+        Ok((summary_text, payload))
+    }
+
+    fn tool_get_path_details(&self, args: &Value) -> Result<(String, Value), String> {
+        let path_str = args
+            .get("path")
+            .and_then(Value::as_str)
+            .ok_or("Missing required argument: 'path'")?;
+        let metric = parse_metric(args.get("metric").and_then(Value::as_str))?;
+        let target = self.policy.check_path_allowed(Path::new(path_str))?;
+
+        let guard = self.arena.read();
+        let arena = guard
+            .as_ref()
+            .ok_or("No scanned directory in cache. Call scan_directory first.")?;
+
+        let node_id = if paths_match(&arena.root_path, &target) {
+            0
+        } else if let Some(id) = arena.find_node_by_path(&target) {
+            id
+        } else if let Ok(canon) = target.canonicalize() {
+            if let Ok(canon_root) = arena.root_path.canonicalize()
+                && canon == canon_root
+            {
+                0
+            } else {
+                arena
+                    .find_node_by_path(&canon)
+                    .ok_or_else(|| format!("Path not found in cached scan: {}", target.display()))?
+            }
+        } else {
+            return Err(format!(
+                "Path not found in cached scan: {}",
+                target.display()
+            ));
+        };
+
+        let node = &arena.nodes[node_id as usize];
+        let full_path = arena.full_path(node_id).to_string_lossy().into_owned();
+        let name = arena.node_name(node_id).to_owned();
+        let ext = arena.node_ext(node_id).to_owned();
+        let bloat_reason = if node.flags.contains(NodeFlags::BLOAT_DIR) {
+            bloat_dir_reason(&name).map(str::to_owned)
+        } else {
+            None
+        };
+        let breadcrumbs: Vec<String> = arena
+            .breadcrumbs(node_id)
+            .into_iter()
+            .map(|(_, label)| label)
+            .collect();
+
+        let root_size = arena.nodes[0].size(metric).max(1);
+        let percent_of_root = (node.size(metric) as f64 / root_size as f64) * 100.0;
+
+        let summary_text = format!(
+            "Path: '{}' ({:?}, {} disk / {} logical, {:.1}% of root, {} files)",
+            full_path,
+            node.kind,
+            format_bytes(node.disk_size),
+            format_bytes(node.logical_size),
+            percent_of_root,
+            node.file_count
+        );
+
+        let payload = json!({
+            "node_id": node_id,
+            "name": name,
+            "path": full_path,
+            "kind": node.kind,
+            "category": node.category,
+            "ext": if ext.is_empty() { Value::Null } else { Value::String(ext) },
+            "disk_size": node.disk_size,
+            "logical_size": node.logical_size,
+            "percent_of_root": percent_of_root,
+            "file_count": node.file_count,
+            "direct_children_count": node.children.len(),
+            "modified_ts": node.modified_ts,
+            "is_bloat_dir": node.flags.contains(NodeFlags::BLOAT_DIR),
+            "bloat_reason": bloat_reason,
+            "is_cloud_dataless": node.flags.contains(NodeFlags::CLOUD_DATALESS),
+            "is_hardlink_dup": node.flags.contains(NodeFlags::HARDLINK_DUP),
+            "is_hidden": node.flags.contains(NodeFlags::HIDDEN),
+            "has_permission_err": node.flags.contains(NodeFlags::PERMISSION_ERR),
+            "breadcrumbs": breadcrumbs
+        });
+
+        Ok((summary_text, payload))
+    }
+
+    fn tool_get_scan_warnings(&self, args: &Value) -> Result<(String, Value), String> {
+        let offset = args
+            .get("offset")
+            .and_then(Value::as_u64)
+            .map_or(0, |o| o as usize);
+        let limit = args
+            .get("limit")
+            .and_then(Value::as_u64)
+            .map_or(100, |l| l as usize)
+            .clamp(1, 500);
+
+        let guard = self.arena.read();
+        let arena = guard
+            .as_ref()
+            .ok_or("No scanned directory in cache. Call scan_directory first.")?;
+
+        let total = arena.warnings.len();
+        let items: Vec<_> = arena
+            .warnings
+            .iter()
+            .skip(offset)
+            .take(limit)
+            .cloned()
+            .collect();
+
+        let summary_text = if total == 0 {
+            "No scan warnings recorded; all scanned paths were readable.".to_owned()
+        } else {
+            format!(
+                "Scan recorded {total} warning(s) (showing {}..{}).",
+                offset + 1,
+                (offset + items.len()).min(total)
+            )
+        };
+
+        let payload = json!({
+            "total": total,
+            "offset": offset,
+            "limit": limit,
+            "warnings": items
+        });
+
+        Ok((summary_text, payload))
+    }
+
+    fn tool_clear_cache(&self) -> Result<(String, Value), String> {
+        let had_cache = self.arena.write().take().is_some();
+        *self.cached_timestamp_ms.write() = 0;
+
+        let summary_text = if had_cache {
+            "Cleared cached scan arena from memory.".to_owned()
+        } else {
+            "Cache was already empty.".to_owned()
+        };
+
+        let payload = json!({
+            "cleared": had_cache
+        });
+
+        Ok((summary_text, payload))
+    }
+
     fn tool_trash_paths(&self, args: &Value) -> Result<(String, Value), String> {
         self.policy.check_write_allowed()?;
 
@@ -959,4 +1181,81 @@ pub fn format_bytes(bytes: u64) -> String {
     } else {
         format!("{val:.1} {}", UNITS[unit])
     }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_tree_node(
+    arena: &FileArena,
+    node_id: NodeId,
+    metric: SizeMetric,
+    root_total: u64,
+    min_bytes: u64,
+    depth: usize,
+    max_depth: usize,
+    max_children: usize,
+) -> Value {
+    let node = &arena.nodes[node_id as usize];
+    let size = node.size(metric);
+    let percent = if root_total == 0 {
+        0.0
+    } else {
+        (size as f64 / root_total as f64) * 100.0
+    };
+
+    let mut obj = json!({
+        "name": arena.node_name(node_id),
+        "path": arena.full_path(node_id).to_string_lossy(),
+        "kind": node.kind,
+        "size_bytes": size,
+        "size_human": format_bytes(size),
+        "percent": (percent * 10.0).round() / 10.0,
+        "file_count": node.file_count,
+        "is_bloat_dir": node.flags.contains(NodeFlags::BLOAT_DIR),
+    });
+
+    if node.is_dir() && depth < max_depth && !node.children.is_empty() {
+        let mut child_ids: Vec<NodeId> = node
+            .children
+            .iter()
+            .copied()
+            .filter(|&cid| {
+                let c = &arena.nodes[cid as usize];
+                !c.is_deleted() && c.size(metric) >= min_bytes
+            })
+            .collect();
+
+        child_ids.sort_unstable_by(|&a, &b| {
+            arena.nodes[b as usize]
+                .size(metric)
+                .cmp(&arena.nodes[a as usize].size(metric))
+        });
+
+        let omitted = child_ids.len().saturating_sub(max_children);
+        child_ids.truncate(max_children);
+
+        let children: Vec<Value> = child_ids
+            .into_iter()
+            .map(|cid| {
+                build_tree_node(
+                    arena,
+                    cid,
+                    metric,
+                    root_total,
+                    min_bytes,
+                    depth + 1,
+                    max_depth,
+                    max_children,
+                )
+            })
+            .collect();
+
+        if let Some(map) = obj.as_object_mut() {
+            map.insert("children".to_owned(), Value::Array(children));
+            if omitted > 0 {
+                map.insert("omitted_children".to_owned(), json!(omitted));
+            }
+        }
+    }
+
+    obj
 }

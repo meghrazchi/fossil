@@ -30,6 +30,10 @@ pub fn run() {
             commands::get_mcp_client_statuses,
             commands::install_mcp_client,
             commands::uninstall_mcp_client,
+            commands::get_app_version,
+            commands::get_mcp_http_status,
+            commands::start_mcp_http_server,
+            commands::stop_mcp_http_server,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Fossil");
