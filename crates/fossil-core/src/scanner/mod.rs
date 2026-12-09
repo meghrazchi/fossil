@@ -31,6 +31,7 @@ pub struct ScanOptions {
     pub same_filesystem: bool,
     pub skip_hidden: bool,
     pub threads: Option<usize>,
+    pub exclude_patterns: Vec<String>,
 }
 
 impl Default for ScanOptions {
@@ -39,8 +40,23 @@ impl Default for ScanOptions {
             same_filesystem: true,
             skip_hidden: false,
             threads: None,
+            exclude_patterns: Vec::new(),
         }
     }
+}
+
+#[inline]
+fn matches_exclude(name: &str, path_str: &str, patterns: &[String]) -> bool {
+    for pat in patterns {
+        let trimmed = pat.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if name.eq_ignore_ascii_case(trimmed) || path_str.contains(trimmed) {
+            return true;
+        }
+    }
+    false
 }
 
 /// Selects `RayonNewPool(num_threads)` (which falls back internally to Rayon's default pool if
@@ -201,6 +217,7 @@ where
     let same_fs = options.same_filesystem;
     let cancel_clone = Arc::clone(cancel);
     let skip_mounts_clone = Arc::clone(&extra_skip_mounts);
+    let excludes_clone: Arc<Vec<String>> = Arc::new(options.exclude_patterns.clone());
 
     let walker = WalkDir::new(&root_path)
         .skip_hidden(options.skip_hidden)
@@ -216,11 +233,23 @@ where
                 children.clear();
                 return;
             }
-            // Filter out child directories that should be skipped before descending
+            // Filter out child directories/entries that should be skipped before descending
             children.retain(|entry_res| match entry_res {
                 Ok(entry) => {
-                    !(entry.file_type.is_dir()
-                        && should_skip_dir(&entry.path(), root_is_slash, &skip_mounts_clone))
+                    let ep = entry.path();
+                    if entry.file_type.is_dir()
+                        && should_skip_dir(&ep, root_is_slash, &skip_mounts_clone)
+                    {
+                        return false;
+                    }
+                    if !excludes_clone.is_empty() {
+                        let name = entry.file_name.to_string_lossy();
+                        let full = ep.to_string_lossy();
+                        if matches_exclude(&name, &full, &excludes_clone) {
+                            return false;
+                        }
+                    }
+                    true
                 }
                 Err(_) => true, // Keep errors so main loop records permission warnings
             });
@@ -431,6 +460,7 @@ mod tests {
             same_filesystem: true,
             skip_hidden: false,
             threads: Some(2),
+            exclude_patterns: Vec::new(),
         };
         let arena = scan_directory(dir.path().to_path_buf(), &opts, &cancel, |_| {})
             .expect("custom thread scan succeeds");
@@ -441,9 +471,30 @@ mod tests {
             same_filesystem: true,
             skip_hidden: false,
             threads: Some(0),
+            exclude_patterns: Vec::new(),
         };
         let arena2 = scan_directory(dir.path().to_path_buf(), &fallback_opts, &cancel, |_| {})
             .expect("zero thread fallback succeeds");
         assert_eq!(arena2.nodes[0].file_count, 2);
+    }
+
+    #[test]
+    fn excludes_matching_patterns() {
+        let dir = tempdir().expect("create temp dir");
+        let keep = dir.path().join("keep");
+        let ignored = dir.path().join("ignored_dir");
+        fs::create_dir_all(&keep).unwrap();
+        fs::create_dir_all(&ignored).unwrap();
+        fs::write(keep.join("a.bin"), vec![1u8; 1024]).unwrap();
+        fs::write(ignored.join("b.bin"), vec![2u8; 4096]).unwrap();
+
+        let cancel = Arc::new(AtomicBool::new(false));
+        let opts = ScanOptions {
+            exclude_patterns: vec!["ignored_dir".to_owned()],
+            ..Default::default()
+        };
+        let arena = scan_directory(dir.path().to_path_buf(), &opts, &cancel, |_| {}).unwrap();
+        assert_eq!(arena.nodes[0].file_count, 1);
+        assert_eq!(arena.nodes[0].logical_size, 1024);
     }
 }

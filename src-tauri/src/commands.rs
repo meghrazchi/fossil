@@ -7,7 +7,9 @@ use fossil_core::arena::{FileArena, NodeId, ScanWarning, SizeMetric};
 use fossil_core::classify::FileCategory;
 use fossil_core::cleanup::{self, DevCachesReport, DuplicateReport};
 use fossil_core::grouping::{self, GroupBy, GroupEntry, NodeItem, SortField};
+use fossil_core::hygiene::{self, BrokenSymlinkEntry, EmptyDirEntry, HeavyDirEntry};
 use fossil_core::ops;
+use fossil_core::planner::{self, CleanupPlan, CleanupPlanOptions};
 use fossil_core::scanner::{self, ScanOptions, ScanProgress};
 use fossil_core::snapshot::{self, SnapshotDiff, SnapshotSummary};
 use fossil_core::treemap;
@@ -108,6 +110,7 @@ pub async fn start_scan(
         same_filesystem: same_filesystem.unwrap_or(true),
         skip_hidden: skip_hidden.unwrap_or(false),
         threads: None,
+        exclude_patterns: Vec::new(),
     };
 
     let target = PathBuf::from(path);
@@ -694,4 +697,77 @@ pub fn export_treemap_svg(
     std::fs::write(&output_path, svg)
         .map_err(|e| format!("Failed writing SVG to {output_path}: {e}"))?;
     Ok(output_path)
+}
+
+#[tauri::command]
+pub async fn generate_cleanup_plan(
+    root_id: NodeId,
+    metric: SizeMetric,
+    stale_project_days: Option<u64>,
+    state: State<'_, AppState>,
+) -> Result<CleanupPlan, String> {
+    let arena_arc = Arc::clone(&state.arena);
+    let opts = CleanupPlanOptions {
+        stale_project_days: stale_project_days.unwrap_or(60),
+        metric,
+        ..Default::default()
+    };
+    tauri::async_runtime::spawn_blocking(move || {
+        let guard = arena_arc.read();
+        let arena = guard.as_ref().ok_or("No active scan")?;
+        Ok(planner::build_cleanup_plan(arena, root_id, opts))
+    })
+    .await
+    .map_err(|e| format!("Cleanup plan failed: {e}"))?
+}
+
+#[tauri::command]
+pub fn find_largest_dirs(
+    root_id: NodeId,
+    metric: SizeMetric,
+    sort_by_files: Option<bool>,
+    limit: Option<usize>,
+    state: State<'_, AppState>,
+) -> Result<Vec<HeavyDirEntry>, String> {
+    let guard = state.arena.read();
+    let arena = guard.as_ref().ok_or("No active scan")?;
+    Ok(hygiene::find_largest_dirs(
+        arena,
+        root_id,
+        metric,
+        sort_by_files.unwrap_or(false),
+        limit.unwrap_or(50),
+    ))
+}
+
+#[tauri::command]
+pub fn find_empty_dirs(
+    root_id: NodeId,
+    limit: Option<usize>,
+    state: State<'_, AppState>,
+) -> Result<Vec<EmptyDirEntry>, String> {
+    let guard = state.arena.read();
+    let arena = guard.as_ref().ok_or("No active scan")?;
+    Ok(hygiene::find_empty_dirs(
+        arena,
+        root_id,
+        limit.unwrap_or(100),
+    ))
+}
+
+#[tauri::command]
+pub async fn find_broken_symlinks(
+    root_id: NodeId,
+    limit: Option<usize>,
+    state: State<'_, AppState>,
+) -> Result<Vec<BrokenSymlinkEntry>, String> {
+    let arena_arc = Arc::clone(&state.arena);
+    let lim = limit.unwrap_or(100);
+    tauri::async_runtime::spawn_blocking(move || {
+        let guard = arena_arc.read();
+        let arena = guard.as_ref().ok_or("No active scan")?;
+        Ok(hygiene::find_broken_symlinks(arena, root_id, lim))
+    })
+    .await
+    .map_err(|e| format!("Broken symlink scan failed: {e}"))?
 }

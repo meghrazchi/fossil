@@ -295,3 +295,15 @@ export async function exportTreemapSvg(
     outputPath,
   });
 }
+
+export async function generateCleanupPlan(
+  rootId: number,
+  metric: SizeMetric,
+  staleProjectDays = 60,
+): Promise<import('./types').CleanupPlan> {
+  return invoke<import('./types').CleanupPlan>('generate_cleanup_plan', {
+    rootId,
+    metric,
+    staleProjectDays,
+  });
+}

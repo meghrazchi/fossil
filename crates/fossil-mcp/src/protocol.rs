@@ -91,6 +91,11 @@ pub fn tool_definitions() -> Value {
                     "same_filesystem": { "type": "boolean", "description": "Stay on the same filesystem/mount (default true)" },
                     "skip_hidden": { "type": "boolean", "description": "Skip hidden dotfiles/directories (default false)" },
                     "threads": { "type": "integer", "minimum": 1, "description": "Optional worker thread count (defaults to all CPU cores)" },
+                    "exclude": {
+                        "type": "array",
+                        "items": { "type": "string" },
+                        "description": "Optional list of directory/file names or path substrings to exclude from scanning"
+                    },
                     "metric": { "type": "string", "enum": ["disk", "logical"], "description": "Size metric (default disk)" }
                 },
                 "required": ["path"]
@@ -439,6 +444,77 @@ pub fn tool_definitions() -> Value {
             }
         },
         {
+            "name": "generate_cleanup_plan",
+            "description": "Generate a deduplicated, 3-tier risk-ranked cleanup plan (safe, review, caution) combining stale bloat dirs, empty dirs, exact duplicates, old installers, and large untouched files with exact reclaimable bytes.",
+            "annotations": {
+                "readOnlyHint": true,
+                "destructiveHint": false,
+                "openWorldHint": false
+            },
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "path": { "type": "string", "description": "Optional directory path (uses cached scan if omitted)" },
+                    "stale_project_days": { "type": "integer", "minimum": 1, "description": "Days untouched for stale project bloat (default 60)" },
+                    "min_duplicate_bytes": { "type": "integer", "minimum": 1, "description": "Minimum file size for duplicate checks (default 1048576 = 1 MB)" },
+                    "old_installer_days": { "type": "integer", "minimum": 1, "description": "Days untouched for old installers/archives (default 90)" },
+                    "old_large_file_days": { "type": "integer", "minimum": 1, "description": "Days untouched for large files (default 180)" },
+                    "limit": { "type": "integer", "minimum": 1, "maximum": 500, "description": "Maximum recommendations to return (default 100)" },
+                    "metric": { "type": "string", "enum": ["disk", "logical"] }
+                }
+            }
+        },
+        {
+            "name": "find_largest_dirs",
+            "description": "Find directories with the largest direct file size or highest direct file count (immediately spots log/cache/screenshot floods that single-file queries miss).",
+            "annotations": {
+                "readOnlyHint": true,
+                "destructiveHint": false,
+                "openWorldHint": false
+            },
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "path": { "type": "string", "description": "Optional directory path (uses cached scan if omitted)" },
+                    "sort_by_files": { "type": "boolean", "description": "Sort by direct file count instead of direct bytes (default false)" },
+                    "limit": { "type": "integer", "minimum": 1, "maximum": 500, "description": "Maximum directories to return (default 30)" },
+                    "metric": { "type": "string", "enum": ["disk", "logical"] }
+                }
+            }
+        },
+        {
+            "name": "find_empty_dirs",
+            "description": "Find empty directories (containing 0 files) under the scanned path for safe cleanup.",
+            "annotations": {
+                "readOnlyHint": true,
+                "destructiveHint": false,
+                "openWorldHint": false
+            },
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "path": { "type": "string", "description": "Optional directory path (uses cached scan if omitted)" },
+                    "limit": { "type": "integer", "minimum": 1, "maximum": 500, "description": "Maximum empty directories to return (default 100)" }
+                }
+            }
+        },
+        {
+            "name": "find_broken_symlinks",
+            "description": "Find dangling symlinks whose target paths no longer exist on disk.",
+            "annotations": {
+                "readOnlyHint": true,
+                "destructiveHint": false,
+                "openWorldHint": false
+            },
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "path": { "type": "string", "description": "Optional directory path (uses cached scan if omitted)" },
+                    "limit": { "type": "integer", "minimum": 1, "maximum": 500, "description": "Maximum broken symlinks to return (default 100)" }
+                }
+            }
+        },
+        {
             "name": "trash_paths",
             "description": "Safely move files or directories to the OS Trash / Recycle Bin (protected paths blocked) with optional dry-run preview and incremental cache update.",
             "annotations": {
@@ -554,6 +630,22 @@ pub fn prompt_definitions() -> Value {
                 {
                     "name": "limit",
                     "description": "Maximum files to list (default: 25)",
+                    "required": false
+                }
+            ]
+        },
+        {
+            "name": "smart-cleanup-plan",
+            "description": "Run a unified, risk-tiered cleanup plan (safe, review, caution) and walk the user through safe dry-run Trash confirmation.",
+            "arguments": [
+                {
+                    "name": "path",
+                    "description": "Directory to analyze (e.g. ~, ~/Projects, ~/Downloads)",
+                    "required": false
+                },
+                {
+                    "name": "stale_project_days",
+                    "description": "Minimum days untouched for stale project bloat (default: 60)",
                     "required": false
                 }
             ]

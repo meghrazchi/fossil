@@ -31,6 +31,7 @@
     diffSnapshotWithCurrent,
     exportTreemapSvg,
     findDuplicateFiles,
+    generateCleanupPlan,
     getBloatDirs,
     getBreadcrumbs,
     getChildren,
@@ -49,6 +50,7 @@
   } from './lib/ipc';
   import type {
     BreadcrumbItem,
+    CleanupPlan,
     DevCachesReport,
     DuplicateReport,
     FileCategory,
@@ -94,6 +96,28 @@
   let snapshots = $state<SnapshotSummary[]>([]);
   let snapshotDiff = $state<SnapshotDiff | null>(null);
   let snapshotsLoading = $state(false);
+  let cleanupPlan = $state<CleanupPlan | null>(null);
+  let cleanupPlanLoading = $state(false);
+
+  async function handleBatchTrash(nodeIds: number[]) {
+    if (nodeIds.length === 0) return;
+    try {
+      const res = await trashNodes(nodeIds);
+      showToast(
+        `Moved ${res.deleted_count} item(s) to Trash (reclaimed ${formatBytes(res.reclaimed_disk_bytes)})`,
+      );
+      cleanupPlan = null;
+      duplicateReport = null;
+      await refreshAllViews();
+      if (activeTab === 'plan' && scanSummary) {
+        cleanupPlanLoading = true;
+        cleanupPlan = await generateCleanupPlan(currentRootId, metric);
+        cleanupPlanLoading = false;
+      }
+    } catch (err) {
+      showToast(`Batch trash error: ${String(err)}`);
+    }
+  }
 
   async function loadSnapshotsForRoot() {
     snapshotsLoading = true;
@@ -177,6 +201,15 @@
       }
     } else if (tab === 'snapshots' && scanSummary) {
       await loadSnapshotsForRoot();
+    } else if (tab === 'plan' && !cleanupPlan && !cleanupPlanLoading && scanSummary) {
+      cleanupPlanLoading = true;
+      try {
+        cleanupPlan = await generateCleanupPlan(currentRootId, metric);
+      } catch (err) {
+        showToast(`Cleanup plan error: ${String(err)}`);
+      } finally {
+        cleanupPlanLoading = false;
+      }
     }
   }
 
@@ -688,10 +721,13 @@
             {snapshots}
             {snapshotDiff}
             {snapshotsLoading}
+            {cleanupPlan}
+            {cleanupPlanLoading}
             {activeExtFilter}
             onTabChange={handleTabChange}
             onSaveSnapshot={handleSaveSnapshot}
             onDiffSnapshot={handleDiffSnapshot}
+            onBatchTrash={handleBatchTrash}
             onSelectCategory={(cat) => (activeCategory = cat)}
             onSelectExtension={(ext) => (activeExtFilter = ext)}
             onZoom={zoomTo}

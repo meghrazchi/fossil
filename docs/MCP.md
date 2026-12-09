@@ -192,6 +192,10 @@ All Fossil MCP tools provide **Tool Annotations** (`readOnlyHint`, `destructiveH
 | **`diff_snapshots`**          | `readOnlyHint: true`    | Compares two snapshots (or a snapshot vs. live scan) to pinpoint which directories grew or shrank.            |
 | **`archive_path`**            | `destructiveHint: true` | Compresses a file or directory into `.tar.gz` with optional verified Trash of the original and `dry_run`.     |
 | **`render_treemap_svg`**      | `readOnlyHint: true`    | Renders a self-contained dark-mode SVG treemap of the current or specified directory.                         |
+| **`generate_cleanup_plan`**   | `readOnlyHint: true`    | Generates a deduplicated 3-tier (`safe`, `review`, `caution`) cleanup plan with exact reclaimable bytes.      |
+| **`find_largest_dirs`**       | `readOnlyHint: true`    | Finds directories with the largest direct file size or highest direct file count (spots log/cache floods).    |
+| **`find_empty_dirs`**         | `readOnlyHint: true`    | Lists empty directories (0 files) under the scanned path for safe cleanup.                                    |
+| **`find_broken_symlinks`**    | `readOnlyHint: true`    | Lists dangling symlinks whose target paths no longer exist on disk.                                           |
 | **`trash_paths`**             | `destructiveHint: true` | Safely moves files or directories to the OS Trash (protected system paths blocked). Supports `dry_run: true`. |
 | **`reveal_in_file_manager`**  | `readOnlyHint: true`    | Highlights a file or folder in Finder, File Explorer, or Linux file manager.                                  |
 
