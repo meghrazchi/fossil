@@ -9,12 +9,22 @@
     FileCode2,
     Clock,
     BarChart3,
+    Copy,
+    HardDrive,
   } from '@lucide/svelte';
   import { CATEGORY_BY_KEY } from '../lib/colors';
   import { formatBytes, formatCount, formatDate, formatPercent } from '../lib/format';
-  import type { FileCategory, GroupEntry, NodeItem, SizeMetric } from '../lib/types';
+  import type {
+    DevCachesReport,
+    DuplicateReport,
+    FileCategory,
+    GroupEntry,
+    NodeItem,
+    SizeMetric,
+  } from '../lib/types';
 
-  export type InspectorTab = 'largest' | 'category' | 'extension' | 'bloat' | 'tiers';
+  export type InspectorTab =
+    'largest' | 'category' | 'extension' | 'bloat' | 'tiers' | 'duplicates' | 'caches';
 
   interface Props {
     activeTab: InspectorTab;
@@ -26,6 +36,10 @@
     sizeTierGroups: GroupEntry[];
     ageGroups: GroupEntry[];
     bloatDirs: NodeItem[];
+    duplicateReport: DuplicateReport | null;
+    duplicatesLoading: boolean;
+    devCachesReport: DevCachesReport | null;
+    devCachesLoading: boolean;
     activeExtFilter: string | null;
     onTabChange: (tab: InspectorTab) => void;
     onSelectCategory: (cat: FileCategory | null) => void;
@@ -46,6 +60,10 @@
     sizeTierGroups,
     ageGroups,
     bloatDirs,
+    duplicateReport,
+    duplicatesLoading,
+    devCachesReport,
+    devCachesLoading,
     activeExtFilter,
     onTabChange,
     onSelectCategory,
@@ -130,6 +148,35 @@
       >
         <Clock class="h-3.5 w-3.5 text-rose-400" />
         Size &amp; Age Groups
+      </button>
+
+      <button
+        onclick={() => onTabChange('duplicates')}
+        class="inline-flex cursor-pointer items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition {activeTab ===
+        'duplicates'
+          ? 'bg-zinc-800 text-white'
+          : 'text-zinc-400 hover:bg-zinc-900 hover:text-zinc-200'}"
+      >
+        <Copy class="h-3.5 w-3.5 text-orange-400" />
+        Duplicates
+        {#if duplicateReport && duplicateReport.total_groups > 0}
+          <span
+            class="rounded bg-orange-500/15 px-1.5 py-0.2 text-[10px] tabular-nums text-orange-300"
+          >
+            {duplicateReport.total_groups}
+          </span>
+        {/if}
+      </button>
+
+      <button
+        onclick={() => onTabChange('caches')}
+        class="inline-flex cursor-pointer items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition {activeTab ===
+        'caches'
+          ? 'bg-zinc-800 text-white'
+          : 'text-zinc-400 hover:bg-zinc-900 hover:text-zinc-200'}"
+      >
+        <HardDrive class="h-3.5 w-3.5 text-indigo-400" />
+        Dev &amp; AI Caches
       </button>
     </div>
 
@@ -438,6 +485,132 @@
             {/each}
           </div>
         </div>
+      </div>
+    {:else if activeTab === 'duplicates'}
+      <div class="p-3 space-y-3 text-xs">
+        {#if duplicatesLoading}
+          <div class="py-8 text-center text-zinc-400">
+            Scanning for duplicate files with parallel BLAKE3 hashing...
+          </div>
+        {:else if !duplicateReport || duplicateReport.groups.length === 0}
+          <div class="py-8 text-center text-zinc-500">
+            No duplicate files (&ge; 1 MB) detected in this folder.
+          </div>
+        {:else}
+          <div class="flex items-center justify-between text-zinc-400">
+            <span>
+              Found <strong class="text-zinc-200">{duplicateReport.total_groups}</strong> duplicate
+              group(s) ({duplicateReport.total_duplicate_files} files)
+            </span>
+            <span class="font-medium text-orange-300 tabular-nums">
+              Wasted: {formatBytes(duplicateReport.total_wasted_bytes)}
+            </span>
+          </div>
+
+          <div class="space-y-2">
+            {#each duplicateReport.groups as group (group.hash)}
+              <div class="rounded-lg border border-zinc-800/80 bg-zinc-900/50 p-2.5 space-y-1.5">
+                <div class="flex items-center justify-between text-[11px]">
+                  <span class="font-mono text-zinc-400">
+                    {formatBytes(group.size_bytes)} &times; {group.files.length} copies
+                  </span>
+                  <span class="text-orange-300 tabular-nums">
+                    Reclaimable: {formatBytes(group.wasted_bytes)}
+                  </span>
+                </div>
+                <div class="space-y-1">
+                  {#each group.files as file, idx (file.id)}
+                    <div
+                      class="flex items-center justify-between gap-2 rounded px-2 py-1 hover:bg-zinc-800/70"
+                    >
+                      <div class="flex items-center gap-2 min-w-0">
+                        <File class="h-3.5 w-3.5 shrink-0 text-zinc-400" />
+                        <span
+                          class="truncate font-mono text-[11px] text-zinc-200"
+                          title={file.path}
+                        >
+                          {file.path}
+                        </span>
+                        {#if idx === 0}
+                          <span
+                            class="shrink-0 rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] text-emerald-300"
+                          >
+                            Newest
+                          </span>
+                        {/if}
+                      </div>
+                      <div class="flex items-center gap-1 shrink-0">
+                        <button
+                          title="Reveal in File Manager"
+                          onclick={() => onReveal(file.id)}
+                          class="cursor-pointer rounded p-1 text-zinc-400 hover:bg-zinc-700 hover:text-white"
+                        >
+                          <ExternalLink class="h-3 w-3" />
+                        </button>
+                        <button
+                          title="Move to Trash"
+                          onclick={() => onTrash(file.id)}
+                          class="cursor-pointer rounded p-1 text-zinc-400 hover:bg-rose-950/60 hover:text-rose-300"
+                        >
+                          <Trash2 class="h-3 w-3" />
+                        </button>
+                      </div>
+                    </div>
+                  {/each}
+                </div>
+              </div>
+            {/each}
+          </div>
+        {/if}
+      </div>
+    {:else if activeTab === 'caches'}
+      <div class="p-3 space-y-3 text-xs">
+        {#if devCachesLoading}
+          <div class="py-8 text-center text-zinc-400">
+            Auditing global developer &amp; local AI caches...
+          </div>
+        {:else if !devCachesReport || devCachesReport.caches.length === 0}
+          <div class="py-8 text-center text-zinc-500">
+            No global developer or AI model caches detected on this machine.
+          </div>
+        {:else}
+          <div class="flex items-center justify-between text-zinc-400">
+            <span>
+              Detected <strong class="text-zinc-200">{devCachesReport.caches.length}</strong> global cache(s)
+            </span>
+            <span class="font-medium text-indigo-300 tabular-nums">
+              Total: {formatBytes(devCachesReport.total_bytes)}
+            </span>
+          </div>
+
+          <table class="w-full border-collapse text-left text-xs">
+            <thead class="sticky top-0 bg-zinc-900/95 text-[11px] text-zinc-400">
+              <tr>
+                <th class="px-3 py-1.5 font-medium">Cache</th>
+                <th class="px-3 py-1.5 font-medium">Category</th>
+                <th class="px-3 py-1.5 text-right font-medium">Size</th>
+                <th class="px-3 py-1.5 font-medium">Cleanup Hint</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-zinc-800/60">
+              {#each devCachesReport.caches as cache (cache.path)}
+                <tr class="hover:bg-zinc-900/70">
+                  <td class="px-3 py-1.5">
+                    <div class="font-medium text-zinc-200">{cache.name}</div>
+                    <div class="truncate max-w-xs font-mono text-[10px] text-zinc-500">
+                      {cache.path}
+                    </div>
+                  </td>
+                  <td class="px-3 py-1.5 text-zinc-400">{cache.category}</td>
+                  <td class="px-3 py-1.5 text-right font-mono tabular-nums text-zinc-200">
+                    {formatBytes(cache.disk_size)}
+                  </td>
+                  <td class="px-3 py-1.5 text-[11px] text-zinc-400">{cache.cleanup_hint}</td>
+                </tr>
+              {/each}
+            </tbody>
+          </table>
+        {/if}
       </div>
     {/if}
   </div>

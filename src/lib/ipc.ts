@@ -237,3 +237,19 @@ export async function startMcpHttpServer(
 export async function stopMcpHttpServer(): Promise<import('./types').McpHttpStatus> {
   return invoke<import('./types').McpHttpStatus>('stop_mcp_http_server');
 }
+
+export async function findDuplicateFiles(
+  rootId: number,
+  minSize = 1_048_576,
+  limit = 50,
+): Promise<import('./types').DuplicateReport> {
+  return invoke<import('./types').DuplicateReport>('find_duplicate_files', {
+    rootId,
+    minSize,
+    limit,
+  });
+}
+
+export async function getDevCaches(): Promise<import('./types').DevCachesReport> {
+  return invoke<import('./types').DevCachesReport>('get_dev_caches');
+}

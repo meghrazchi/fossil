@@ -14,6 +14,7 @@ jwalk = "0.8"
 phf = { version = "0.11", features = ["macros"] }
 rustc-hash = "2.1"
 bitflags = "2.9"
+blake3 = "1.8"
 trash = "5.2"
 sysinfo = { version = "0.35", default-features = false, features = ["disk"] }
 
