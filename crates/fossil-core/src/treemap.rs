@@ -332,7 +332,7 @@ pub fn render_treemap_svg(
         r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {w:.0} {h:.0}" width="{w:.0}" height="{h:.0}" style="background:#09090b;font-family:system-ui,-apple-system,sans-serif">"##
     );
 
-    for chunk in bytes.chunks_exact(RECT_STRIDE) {
+    for chunk in bytes.as_chunks::<RECT_STRIDE>().0 {
         let x = f32::from_le_bytes(chunk[0..4].try_into().unwrap());
         let y = f32::from_le_bytes(chunk[4..8].try_into().unwrap());
         let rw = f32::from_le_bytes(chunk[8..12].try_into().unwrap());
