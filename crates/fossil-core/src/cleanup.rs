@@ -445,6 +445,7 @@ fn fast_dir_size(path: &Path) -> (u64, u64) {
 }
 
 fn known_dev_cache_paths(home: &Path) -> Vec<(&'static str, &'static str, PathBuf, &'static str)> {
+    #[allow(unused_mut)]
     let mut list = vec![
         (
             "Cargo Registry Cache",
