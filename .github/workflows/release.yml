@@ -246,30 +246,14 @@ jobs:
           fi
           echo "value=${TAG}" >> "$GITHUB_OUTPUT"
 
-      - name: Publish GitHub Release
+      - name: Create Draft GitHub Release
         uses: softprops/action-gh-release@v2
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           tag_name: ${{ steps.tag.outputs.value }}
           name: 'Fossil ${{ steps.tag.outputs.value }}'
-          draft: false
+          draft: true
           prerelease: false
           generate_release_notes: true
           files: all-assets/*
-
-      - name: Update downloads/SHA256SUMS.txt on main
-        continue-on-error: true
-        run: |
-          set -euo pipefail
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git fetch origin main
-          git checkout -B main origin/main
-          mkdir -p downloads
-          cp all-assets/SHA256SUMS.txt downloads/SHA256SUMS.txt
-          git add downloads/SHA256SUMS.txt
-          git diff --staged --quiet || (
-            git commit -m "chore(release): update downloads/SHA256SUMS.txt for ${{ steps.tag.outputs.value }} [skip ci]"
-            git push origin HEAD:main
-          )
