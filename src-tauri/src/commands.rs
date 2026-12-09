@@ -4,6 +4,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use fossil_core::arena::{FileArena, NodeId, ScanWarning, SizeMetric};
 use fossil_core::classify::FileCategory;
+use fossil_core::cleanup::{self, DevCachesReport, DuplicateReport};
 use fossil_core::grouping::{self, GroupBy, GroupEntry, NodeItem, SortField};
 use fossil_core::ops;
 use fossil_core::scanner::{self, ScanOptions, ScanProgress};
@@ -579,4 +580,30 @@ pub fn stop_mcp_http_server(state: State<'_, AppState>) -> McpHttpStatus {
             read_only: true,
         }
     }
+}
+
+#[tauri::command]
+pub async fn find_duplicate_files(
+    root_id: NodeId,
+    min_size: Option<u64>,
+    limit: Option<usize>,
+    state: State<'_, AppState>,
+) -> Result<DuplicateReport, String> {
+    let arena_arc = Arc::clone(&state.arena);
+    let min_sz = min_size.unwrap_or(1_048_576);
+    let lim = limit.unwrap_or(50);
+    tauri::async_runtime::spawn_blocking(move || {
+        let guard = arena_arc.read();
+        let arena = guard.as_ref().ok_or("No active scan")?;
+        Ok(cleanup::find_duplicate_files(arena, root_id, min_sz, lim))
+    })
+    .await
+    .map_err(|e| format!("Duplicate scan task failed: {e}"))?
+}
+
+#[tauri::command]
+pub async fn get_dev_caches() -> Result<DevCachesReport, String> {
+    tauri::async_runtime::spawn_blocking(cleanup::scan_dev_caches)
+        .await
+        .map_err(|e| format!("Dev cache scan failed: {e}"))
 }

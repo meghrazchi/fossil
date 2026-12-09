@@ -286,6 +286,70 @@ pub fn tool_definitions() -> Value {
             }
         },
         {
+            "name": "find_duplicate_files",
+            "description": "Find exact duplicate files using fast parallel size-bucketing and BLAKE3 hashing over the scanned directory, sorted descending by wasted bytes.",
+            "annotations": {
+                "readOnlyHint": true,
+                "destructiveHint": false,
+                "openWorldHint": false
+            },
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "path": { "type": "string", "description": "Optional directory path (uses cached scan if omitted)" },
+                    "min_size": { "type": "integer", "minimum": 1, "description": "Minimum file size in bytes to check for duplicates (default 1048576 = 1 MB)" },
+                    "limit": { "type": "integer", "minimum": 1, "maximum": 500, "description": "Maximum duplicate groups to return (default 50)" }
+                }
+            }
+        },
+        {
+            "name": "get_dev_caches_summary",
+            "description": "Audit global developer and local AI caches (Xcode DerivedData, CoreSimulator, Docker, Homebrew, Cargo, npm/pnpm, pip/uv, Ollama, HuggingFace) with sizes and cleanup hints.",
+            "annotations": {
+                "readOnlyHint": true,
+                "destructiveHint": false,
+                "openWorldHint": false
+            },
+            "inputSchema": {
+                "type": "object",
+                "properties": {}
+            }
+        },
+        {
+            "name": "find_stale_projects",
+            "description": "Find regeneratable bloat directories (node_modules, target, .venv, etc.) inside projects with no source file activity for at least N days.",
+            "annotations": {
+                "readOnlyHint": true,
+                "destructiveHint": false,
+                "openWorldHint": false
+            },
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "path": { "type": "string", "description": "Optional directory path (uses cached scan if omitted)" },
+                    "min_age_days": { "type": "integer", "minimum": 1, "description": "Minimum days since last project file modification (default 60)" },
+                    "limit": { "type": "integer", "minimum": 1, "maximum": 500, "description": "Maximum stale project bloat dirs to return (default 50)" },
+                    "metric": { "type": "string", "enum": ["disk", "logical"] }
+                }
+            }
+        },
+        {
+            "name": "find_cloud_placeholders",
+            "description": "List cloud-only placeholder files (iCloud/OneDrive offloaded stubs with 0 local disk bytes) sorted descending by logical size.",
+            "annotations": {
+                "readOnlyHint": true,
+                "destructiveHint": false,
+                "openWorldHint": false
+            },
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "path": { "type": "string", "description": "Optional directory path (uses cached scan if omitted)" },
+                    "limit": { "type": "integer", "minimum": 1, "maximum": 500, "description": "Maximum placeholder files to return (default 50)" }
+                }
+            }
+        },
+        {
             "name": "trash_paths",
             "description": "Safely move files or directories to the OS Trash / Recycle Bin (protected paths blocked) with optional dry-run preview and incremental cache update.",
             "annotations": {

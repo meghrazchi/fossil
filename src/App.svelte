@@ -25,9 +25,11 @@
   import {
     cancelScan,
     deleteNodesPermanently,
+    findDuplicateFiles,
     getBloatDirs,
     getBreadcrumbs,
     getChildren,
+    getDevCaches,
     getGroupSummary,
     getLargestFiles,
     getNodeDetails,
@@ -40,6 +42,8 @@
   } from './lib/ipc';
   import type {
     BreadcrumbItem,
+    DevCachesReport,
+    DuplicateReport,
     FileCategory,
     GroupEntry,
     NodeItem,
@@ -74,6 +78,33 @@
   let activeExtFilter = $state<string | null>(null);
   let searchQuery = $state('');
   let activeTab = $state<InspectorTab>('largest');
+  let duplicateReport = $state<DuplicateReport | null>(null);
+  let duplicatesLoading = $state(false);
+  let devCachesReport = $state<DevCachesReport | null>(null);
+  let devCachesLoading = $state(false);
+
+  async function handleTabChange(tab: InspectorTab) {
+    activeTab = tab;
+    if (tab === 'duplicates' && !duplicateReport && !duplicatesLoading && scanSummary) {
+      duplicatesLoading = true;
+      try {
+        duplicateReport = await findDuplicateFiles(currentRootId);
+      } catch (err) {
+        showToast(`Duplicate scan error: ${String(err)}`);
+      } finally {
+        duplicatesLoading = false;
+      }
+    } else if (tab === 'caches' && !devCachesReport && !devCachesLoading) {
+      devCachesLoading = true;
+      try {
+        devCachesReport = await getDevCaches();
+      } catch (err) {
+        showToast(`Dev cache audit error: ${String(err)}`);
+      } finally {
+        devCachesLoading = false;
+      }
+    }
+  }
 
   // Data slices
   let treemapWidth = $state(0);
@@ -568,8 +599,12 @@
             {sizeTierGroups}
             {ageGroups}
             {bloatDirs}
+            {duplicateReport}
+            {duplicatesLoading}
+            {devCachesReport}
+            {devCachesLoading}
             {activeExtFilter}
-            onTabChange={(t) => (activeTab = t)}
+            onTabChange={handleTabChange}
             onSelectCategory={(cat) => (activeCategory = cat)}
             onSelectExtension={(ext) => (activeExtFilter = ext)}
             onZoom={zoomTo}

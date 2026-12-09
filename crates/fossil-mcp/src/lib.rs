@@ -85,13 +85,17 @@ mod tests {
         let tools_resp: Value =
             serde_json::from_str(&server.handle_line(&tools_req.to_string()).unwrap()).unwrap();
         let tools = tools_resp["result"]["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 14);
+        assert_eq!(tools.len(), 18);
         assert!(tools.iter().any(|t| t["name"] == "list_children"));
         assert!(tools.iter().any(|t| t["name"] == "get_cache_status"));
         assert!(tools.iter().any(|t| t["name"] == "get_directory_tree"));
         assert!(tools.iter().any(|t| t["name"] == "get_path_details"));
         assert!(tools.iter().any(|t| t["name"] == "get_scan_warnings"));
         assert!(tools.iter().any(|t| t["name"] == "clear_cache"));
+        assert!(tools.iter().any(|t| t["name"] == "find_duplicate_files"));
+        assert!(tools.iter().any(|t| t["name"] == "get_dev_caches_summary"));
+        assert!(tools.iter().any(|t| t["name"] == "find_stale_projects"));
+        assert!(tools.iter().any(|t| t["name"] == "find_cloud_placeholders"));
 
         // Resources list & read
         let res_req = json!({ "jsonrpc": "2.0", "id": 11, "method": "resources/list" });
