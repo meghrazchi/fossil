@@ -6,6 +6,7 @@ use std::sync::atomic::AtomicBool;
 use clap::{Parser, Subcommand, ValueEnum};
 use fossil_core::arena::SizeMetric;
 use fossil_core::classify::FileCategory;
+use fossil_core::cleanup;
 use fossil_core::grouping::{self, GroupBy, NodeItem, SortField};
 use fossil_core::ops;
 use fossil_core::scanner::{self, ScanOptions};
@@ -127,6 +128,24 @@ enum Commands {
         metric: CliMetric,
         #[arg(long)]
         threads: Option<usize>,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Find exact duplicate files using parallel size-bucketing and BLAKE3 hashing
+    Duplicates {
+        path: PathBuf,
+        /// Minimum file size in bytes (default 1 MB)
+        #[arg(long, default_value_t = 1_048_576)]
+        min_size: u64,
+        #[arg(long, default_value_t = 50)]
+        limit: usize,
+        #[arg(long)]
+        threads: Option<usize>,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Audit global developer and local AI caches (Xcode, Docker, Cargo, npm, Ollama, etc.)
+    Caches {
         #[arg(long)]
         json: bool,
     },
@@ -407,6 +426,75 @@ fn run(cli: Cli) -> Result<(), String> {
                     };
                     let reason = d.bloat_reason.as_deref().unwrap_or("");
                     println!("  {:>10}  {}  ({reason})", format_bytes(sz), d.path);
+                }
+            }
+            Ok(())
+        }
+        Commands::Duplicates {
+            path,
+            min_size,
+            limit,
+            threads,
+            json: as_json,
+        } => {
+            let arena = scan_path(path, true, false, threads)?;
+            let report = cleanup::find_duplicate_files(&arena, 0, min_size, limit);
+            if as_json {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?
+                );
+            } else if report.groups.is_empty() {
+                println!(
+                    "No duplicate files found (min_size: {}).",
+                    format_bytes(min_size)
+                );
+            } else {
+                println!(
+                    "Found {} duplicate group(s) ({} files) wasting {}:",
+                    report.total_groups,
+                    report.total_duplicate_files,
+                    format_bytes(report.total_wasted_bytes)
+                );
+                for group in &report.groups {
+                    println!(
+                        "\n  {} each ({} wasted, {} copies) [{}]:",
+                        format_bytes(group.size_bytes),
+                        format_bytes(group.wasted_bytes),
+                        group.files.len(),
+                        &group.hash[..12.min(group.hash.len())]
+                    );
+                    for f in &group.files {
+                        println!("    - {}", f.path);
+                    }
+                }
+            }
+            Ok(())
+        }
+        Commands::Caches { json: as_json } => {
+            let report = cleanup::scan_dev_caches();
+            if as_json {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?
+                );
+            } else if report.caches.is_empty() {
+                println!("No known global developer or AI caches detected.");
+            } else {
+                println!(
+                    "Global Developer & AI Caches ({} found, {} total):",
+                    report.caches.len(),
+                    format_bytes(report.total_bytes)
+                );
+                for c in &report.caches {
+                    println!(
+                        "  {:>10}  {:<26} [{}] {}",
+                        format_bytes(c.disk_size),
+                        c.name,
+                        c.category,
+                        c.path
+                    );
+                    println!("              Hint: {}", c.cleanup_hint);
                 }
             }
             Ok(())

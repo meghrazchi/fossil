@@ -169,22 +169,26 @@ fossil mcp uninstall <client>
 
 All Fossil MCP tools provide **Tool Annotations** (`readOnlyHint`, `destructiveHint`, `openWorldHint`) for safe execution and client confirmation prompts:
 
-| Tool                         | Annotations             | Description                                                                                                   |
-| :--------------------------- | :---------------------- | :------------------------------------------------------------------------------------------------------------ |
-| **`scan_directory`**         | `readOnlyHint: true`    | Scans a directory across all CPU cores and caches the arena in memory for instant queries.                    |
-| **`list_children`**          | `readOnlyHint: true`    | Lists child entries of a folder directly from memory with sorting and pagination, with no rescan.             |
-| **`search_files`**           | `readOnlyHint: true`    | Case-insensitive multi-core search by name, path, extension, category, or file size.                          |
-| **`get_largest_files`**      | `readOnlyHint: true`    | Returns the largest files sorted descending, with category and minimum age filters.                           |
-| **`get_group_summary`**      | `readOnlyHint: true`    | Groups storage by `category`, `extension`, `size_tier`, or `age`.                                             |
-| **`get_bloat_dirs`**         | `readOnlyHint: true`    | Finds regeneratable build/cache directories (`node_modules`, `target`, `.venv`, `DerivedData`).               |
-| **`list_volumes`**           | `readOnlyHint: true`    | Lists mounted disks, filesystems, and common user target folders with usage stats.                            |
-| **`get_cache_status`**       | `readOnlyHint: true`    | Returns cached root path, total files/nodes, scan duration, and memory metrics.                               |
-| **`get_directory_tree`**     | `readOnlyHint: true`    | Returns a depth-limited, size-pruned tree of the heaviest branches in a single call.                          |
-| **`get_path_details`**       | `readOnlyHint: true`    | Inspects detailed metadata for a path (disk vs. logical size, category, bloat reason, flags, breadcrumbs).    |
-| **`get_scan_warnings`**      | `readOnlyHint: true`    | Lists permission-denied or skipped paths from the last scan so you know if totals may be incomplete.          |
-| **`clear_cache`**            | `readOnlyHint: true`    | Clears the in-memory cached scan arena to release RAM.                                                        |
-| **`trash_paths`**            | `destructiveHint: true` | Safely moves files or directories to the OS Trash (protected system paths blocked). Supports `dry_run: true`. |
-| **`reveal_in_file_manager`** | `readOnlyHint: true`    | Highlights a file or folder in Finder, File Explorer, or Linux file manager.                                  |
+| Tool                          | Annotations             | Description                                                                                                   |
+| :---------------------------- | :---------------------- | :------------------------------------------------------------------------------------------------------------ |
+| **`scan_directory`**          | `readOnlyHint: true`    | Scans a directory across all CPU cores and caches the arena in memory for instant queries.                    |
+| **`list_children`**           | `readOnlyHint: true`    | Lists child entries of a folder directly from memory with sorting and pagination, with no rescan.             |
+| **`search_files`**            | `readOnlyHint: true`    | Case-insensitive multi-core search by name, path, extension, category, or file size.                          |
+| **`get_largest_files`**       | `readOnlyHint: true`    | Returns the largest files sorted descending, with category and minimum age filters.                           |
+| **`get_group_summary`**       | `readOnlyHint: true`    | Groups storage by `category`, `extension`, `size_tier`, or `age`.                                             |
+| **`get_bloat_dirs`**          | `readOnlyHint: true`    | Finds regeneratable build/cache directories (`node_modules`, `target`, `.venv`, `DerivedData`).               |
+| **`list_volumes`**            | `readOnlyHint: true`    | Lists mounted disks, filesystems, and common user target folders with usage stats.                            |
+| **`get_cache_status`**        | `readOnlyHint: true`    | Returns cached root path, total files/nodes, scan duration, and memory metrics.                               |
+| **`get_directory_tree`**      | `readOnlyHint: true`    | Returns a depth-limited, size-pruned tree of the heaviest branches in a single call.                          |
+| **`get_path_details`**        | `readOnlyHint: true`    | Inspects detailed metadata for a path (disk vs. logical size, category, bloat reason, flags, breadcrumbs).    |
+| **`get_scan_warnings`**       | `readOnlyHint: true`    | Lists permission-denied or skipped paths from the last scan so you know if totals may be incomplete.          |
+| **`clear_cache`**             | `readOnlyHint: true`    | Clears the in-memory cached scan arena to release RAM.                                                        |
+| **`find_duplicate_files`**    | `readOnlyHint: true`    | Finds exact duplicate files using parallel size-bucketing + BLAKE3 hashing, sorted by wasted bytes.           |
+| **`get_dev_caches_summary`**  | `readOnlyHint: true`    | Audits global developer & local AI caches (Xcode, Docker, Homebrew, Cargo, npm/pnpm, pip/uv, Ollama, HF).     |
+| **`find_stale_projects`**     | `readOnlyHint: true`    | Finds regeneratable bloat dirs (`node_modules`, `target`, `.venv`) in projects untouched for >= N days.       |
+| **`find_cloud_placeholders`** | `readOnlyHint: true`    | Lists cloud-only offloaded placeholder files (iCloud/OneDrive stubs taking 0 local disk bytes).               |
+| **`trash_paths`**             | `destructiveHint: true` | Safely moves files or directories to the OS Trash (protected system paths blocked). Supports `dry_run: true`. |
+| **`reveal_in_file_manager`**  | `readOnlyHint: true`    | Highlights a file or folder in Finder, File Explorer, or Linux file manager.                                  |
 
 ---
 

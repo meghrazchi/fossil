@@ -5,6 +5,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use fossil_core::arena::{FileArena, NodeFlags, NodeId, SizeMetric};
 use fossil_core::classify::{FileCategory, bloat_dir_reason};
+use fossil_core::cleanup;
 use fossil_core::grouping::{self, GroupBy, SortField};
 use fossil_core::ops;
 use fossil_core::scanner::{self, ScanOptions};
@@ -240,6 +241,10 @@ impl McpServer {
             "get_path_details" => self.tool_get_path_details(args),
             "get_scan_warnings" => self.tool_get_scan_warnings(args),
             "clear_cache" => self.tool_clear_cache(),
+            "find_duplicate_files" => self.tool_find_duplicate_files(args),
+            "get_dev_caches_summary" => self.tool_get_dev_caches_summary(),
+            "find_stale_projects" => self.tool_find_stale_projects(args),
+            "find_cloud_placeholders" => self.tool_find_cloud_placeholders(args),
             "trash_paths" => self.tool_trash_paths(args),
             "reveal_in_file_manager" => self.tool_reveal(args),
             _ => Err(format!("Unknown tool: {name}")),
@@ -996,6 +1001,113 @@ impl McpServer {
             "cleared": had_cache
         });
 
+        Ok((summary_text, payload))
+    }
+
+    fn tool_find_duplicate_files(&self, args: &Value) -> Result<(String, Value), String> {
+        let path = args.get("path").and_then(Value::as_str);
+        let min_size = args
+            .get("min_size")
+            .and_then(Value::as_u64)
+            .unwrap_or(1_048_576);
+        let limit = args
+            .get("limit")
+            .and_then(Value::as_u64)
+            .map_or(50, |l| l as usize)
+            .clamp(1, 500);
+
+        let root_id = self.resolve_arena_root(path)?;
+        let guard = self.arena.read();
+        let arena = guard.as_ref().ok_or("No scanned directory in cache")?;
+
+        let report = cleanup::find_duplicate_files(arena, root_id, min_size, limit);
+        let summary_text = format!(
+            "Found {} duplicate group(s) ({} files) wasting {} (min_size: {})",
+            report.total_groups,
+            report.total_duplicate_files,
+            format_bytes(report.total_wasted_bytes),
+            format_bytes(min_size)
+        );
+        let payload = serde_json::to_value(&report).map_err(|e| e.to_string())?;
+        Ok((summary_text, payload))
+    }
+
+    fn tool_get_dev_caches_summary(&self) -> Result<(String, Value), String> {
+        let report = cleanup::scan_dev_caches();
+        let summary_text = format!(
+            "Found {} global developer/AI cache(s) totaling {}",
+            report.caches.len(),
+            format_bytes(report.total_bytes)
+        );
+        let payload = serde_json::to_value(&report).map_err(|e| e.to_string())?;
+        Ok((summary_text, payload))
+    }
+
+    fn tool_find_stale_projects(&self, args: &Value) -> Result<(String, Value), String> {
+        let path = args.get("path").and_then(Value::as_str);
+        let min_age_days = args
+            .get("min_age_days")
+            .and_then(Value::as_u64)
+            .unwrap_or(60);
+        let limit = args
+            .get("limit")
+            .and_then(Value::as_u64)
+            .map_or(50, |l| l as usize)
+            .clamp(1, 500);
+        let metric = parse_metric(args.get("metric").and_then(Value::as_str))?;
+
+        let root_id = self.resolve_arena_root(path)?;
+        let guard = self.arena.read();
+        let arena = guard.as_ref().ok_or("No scanned directory in cache")?;
+
+        let stale = cleanup::find_stale_projects(arena, root_id, min_age_days, metric, limit);
+        let total_bytes: u64 = stale
+            .iter()
+            .map(|s| match metric {
+                SizeMetric::Disk => s.disk_size,
+                SizeMetric::Logical => s.logical_size,
+            })
+            .sum();
+
+        let summary_text = format!(
+            "Found {} stale project bloat dir(s) untouched for >= {} days totaling {}",
+            stale.len(),
+            min_age_days,
+            format_bytes(total_bytes)
+        );
+        let payload = json!({
+            "min_age_days": min_age_days,
+            "total_reclaimable_bytes": total_bytes,
+            "projects": stale
+        });
+        Ok((summary_text, payload))
+    }
+
+    fn tool_find_cloud_placeholders(&self, args: &Value) -> Result<(String, Value), String> {
+        let path = args.get("path").and_then(Value::as_str);
+        let limit = args
+            .get("limit")
+            .and_then(Value::as_u64)
+            .map_or(50, |l| l as usize)
+            .clamp(1, 500);
+
+        let root_id = self.resolve_arena_root(path)?;
+        let guard = self.arena.read();
+        let arena = guard.as_ref().ok_or("No scanned directory in cache")?;
+
+        let items = cleanup::find_cloud_placeholders(arena, root_id, limit);
+        let total_logical: u64 = items.iter().map(|i| i.logical_size).sum();
+
+        let summary_text = format!(
+            "Found {} cloud-only placeholder file(s) totaling {} logical (0 local disk bytes)",
+            items.len(),
+            format_bytes(total_logical)
+        );
+        let payload = json!({
+            "total_placeholders": items.len(),
+            "total_logical_bytes": total_logical,
+            "items": items
+        });
         Ok((summary_text, payload))
     }
 

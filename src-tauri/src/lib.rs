@@ -23,6 +23,8 @@ pub fn run() {
             commands::get_largest_files,
             commands::get_group_summary,
             commands::get_bloat_dirs,
+            commands::find_duplicate_files,
+            commands::get_dev_caches,
             commands::get_scan_warnings,
             commands::reveal_in_file_manager,
             commands::trash_nodes,

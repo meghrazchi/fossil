@@ -76,6 +76,43 @@ export interface McpHttpStatus {
   read_only: boolean;
 }
 
+export interface DuplicateFileEntry {
+  id: number;
+  name: string;
+  path: string;
+  disk_size: number;
+  logical_size: number;
+  modified_ts: number;
+}
+
+export interface DuplicateGroup {
+  hash: string;
+  size_bytes: number;
+  wasted_bytes: number;
+  files: DuplicateFileEntry[];
+}
+
+export interface DuplicateReport {
+  total_groups: number;
+  total_duplicate_files: number;
+  total_wasted_bytes: number;
+  groups: DuplicateGroup[];
+}
+
+export interface DevCacheEntry {
+  name: string;
+  category: string;
+  path: string;
+  disk_size: number;
+  file_count: number;
+  cleanup_hint: string;
+}
+
+export interface DevCachesReport {
+  total_bytes: number;
+  caches: DevCacheEntry[];
+}
+
 export interface NodeItem {
   id: number;
   parent: number;
