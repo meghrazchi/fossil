@@ -9,7 +9,9 @@ use fossil_core::arena::SizeMetric;
 use fossil_core::classify::FileCategory;
 use fossil_core::cleanup;
 use fossil_core::grouping::{self, GroupBy, NodeItem, SortField};
+use fossil_core::hygiene;
 use fossil_core::ops;
+use fossil_core::planner::{self, CleanupPlanOptions};
 use fossil_core::scanner::{self, ScanOptions};
 use fossil_core::snapshot;
 use fossil_core::treemap;
@@ -84,6 +86,9 @@ enum Commands {
         same_fs: bool,
         #[arg(long)]
         skip_hidden: bool,
+        /// Repeatable directory/file names or path substrings to exclude
+        #[arg(long = "exclude")]
+        exclude: Vec<String>,
         /// Optional path to export a visual SVG treemap (e.g. ./storage.svg)
         #[arg(long)]
         export_svg: Option<PathBuf>,
@@ -179,6 +184,31 @@ enum Commands {
         /// Move original to OS Trash after verifying archive succeeded
         #[arg(long)]
         trash_original: bool,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Generate a deduplicated, 3-tier risk-ranked cleanup plan (safe, review, caution)
+    Plan {
+        path: PathBuf,
+        #[arg(long, default_value_t = 60)]
+        stale_days: u64,
+        #[arg(long, default_value_t = 100)]
+        limit: usize,
+        #[arg(long, value_enum, default_value_t = CliMetric::Disk)]
+        metric: CliMetric,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Find directories with the heaviest direct file size or direct file count
+    Dirs {
+        path: PathBuf,
+        /// Sort by direct file count instead of direct bytes
+        #[arg(long)]
+        by_files: bool,
+        #[arg(long, default_value_t = 30)]
+        limit: usize,
+        #[arg(long, value_enum, default_value_t = CliMetric::Disk)]
+        metric: CliMetric,
         #[arg(long)]
         json: bool,
     },
@@ -299,11 +329,12 @@ fn run(cli: Cli) -> Result<(), String> {
             threads,
             same_fs,
             skip_hidden,
+            exclude,
             export_svg,
         } => {
             let m: SizeMetric = metric.into();
             let g: GroupBy = group.into();
-            let arena = scan_path(path, same_fs, skip_hidden, threads)?;
+            let arena = scan_path_with_excludes(path, same_fs, skip_hidden, threads, exclude)?;
             if let Some(svg_path) = export_svg {
                 let svg = treemap::render_treemap_svg(&arena, 0, 1200.0, 720.0, m, 3);
                 std::fs::write(&svg_path, svg)
@@ -706,6 +737,85 @@ fn run(cli: Cli) -> Result<(), String> {
             }
             Ok(())
         }
+        Commands::Plan {
+            path,
+            stale_days,
+            limit,
+            metric,
+            json: as_json,
+        } => {
+            let m: SizeMetric = metric.into();
+            let arena = scan_path(path, true, false, None)?;
+            let plan = planner::build_cleanup_plan(
+                &arena,
+                0,
+                CleanupPlanOptions {
+                    stale_project_days: stale_days,
+                    limit,
+                    metric: m,
+                    ..Default::default()
+                },
+            );
+            if as_json {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&plan).map_err(|e| e.to_string())?
+                );
+            } else if plan.items.is_empty() {
+                println!("No cleanup recommendations found.");
+            } else {
+                println!(
+                    "Cleanup Plan ({} items, {} reclaimable — Safe: {}, Review: {}, Caution: {}):",
+                    plan.total_items,
+                    format_bytes(plan.total_reclaimable_bytes),
+                    format_bytes(plan.safe_bytes),
+                    format_bytes(plan.review_bytes),
+                    format_bytes(plan.caution_bytes)
+                );
+                for item in &plan.items {
+                    println!(
+                        "  [{:<7}] {:>10}  {}  ({})",
+                        format!("{:?}", item.tier).to_uppercase(),
+                        format_bytes(item.reclaimable_bytes),
+                        item.path,
+                        item.reason
+                    );
+                }
+            }
+            Ok(())
+        }
+        Commands::Dirs {
+            path,
+            by_files,
+            limit,
+            metric,
+            json: as_json,
+        } => {
+            let m: SizeMetric = metric.into();
+            let arena = scan_path(path, true, false, None)?;
+            let dirs = hygiene::find_largest_dirs(&arena, 0, m, by_files, limit);
+            if as_json {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&dirs).map_err(|e| e.to_string())?
+                );
+            } else {
+                println!("Heaviest Direct-Content Directories ({}):", dirs.len());
+                for d in &dirs {
+                    let sz = match m {
+                        SizeMetric::Disk => d.direct_disk_bytes,
+                        SizeMetric::Logical => d.direct_logical_bytes,
+                    };
+                    println!(
+                        "  {:>10}  {:>7} files  {}",
+                        format_bytes(sz),
+                        d.direct_file_count,
+                        d.path
+                    );
+                }
+            }
+            Ok(())
+        }
         Commands::Volumes { json: as_json } => {
             let vols = volumes::list_volumes();
             let targets = volumes::list_quick_targets();
@@ -836,11 +946,22 @@ fn scan_path(
     skip_hidden: bool,
     threads: Option<usize>,
 ) -> Result<fossil_core::arena::FileArena, String> {
+    scan_path_with_excludes(path, same_filesystem, skip_hidden, threads, Vec::new())
+}
+
+fn scan_path_with_excludes(
+    path: PathBuf,
+    same_filesystem: bool,
+    skip_hidden: bool,
+    threads: Option<usize>,
+    exclude_patterns: Vec<String>,
+) -> Result<fossil_core::arena::FileArena, String> {
     let cancel = Arc::new(AtomicBool::new(false));
     let options = ScanOptions {
         same_filesystem,
         skip_hidden,
         threads,
+        exclude_patterns,
     };
     scanner::scan_directory(path, &options, &cancel, |_| {})
 }

@@ -160,6 +160,28 @@ export interface ArchiveResult {
   trashed_original: boolean;
 }
 
+export type RiskTier = 'safe' | 'review' | 'caution';
+
+export interface CleanupRecommendation {
+  id: number;
+  name: string;
+  path: string;
+  kind: NodeKind;
+  tier: RiskTier;
+  reason: string;
+  reclaimable_bytes: number;
+  file_count: number;
+}
+
+export interface CleanupPlan {
+  total_reclaimable_bytes: number;
+  safe_bytes: number;
+  review_bytes: number;
+  caution_bytes: number;
+  total_items: number;
+  items: CleanupRecommendation[];
+}
+
 export interface NodeItem {
   id: number;
   parent: number;

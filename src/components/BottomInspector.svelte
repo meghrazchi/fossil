@@ -13,10 +13,12 @@
     HardDrive,
     History,
     Camera,
+    ShieldCheck,
   } from '@lucide/svelte';
   import { CATEGORY_BY_KEY } from '../lib/colors';
   import { formatBytes, formatCount, formatDate, formatPercent } from '../lib/format';
   import type {
+    CleanupPlan,
     DevCachesReport,
     DuplicateReport,
     FileCategory,
@@ -35,7 +37,8 @@
     | 'tiers'
     | 'duplicates'
     | 'caches'
-    | 'snapshots';
+    | 'snapshots'
+    | 'plan';
 
   interface Props {
     activeTab: InspectorTab;
@@ -54,10 +57,13 @@
     snapshots: SnapshotSummary[];
     snapshotDiff: SnapshotDiff | null;
     snapshotsLoading: boolean;
+    cleanupPlan: CleanupPlan | null;
+    cleanupPlanLoading: boolean;
     activeExtFilter: string | null;
     onTabChange: (tab: InspectorTab) => void;
     onSaveSnapshot: () => void;
     onDiffSnapshot: (id: string) => void;
+    onBatchTrash: (nodeIds: number[]) => void;
     onSelectCategory: (cat: FileCategory | null) => void;
     onSelectExtension: (ext: string | null) => void;
     onZoom: (nodeId: number) => void;
@@ -83,10 +89,13 @@
     snapshots,
     snapshotDiff,
     snapshotsLoading,
+    cleanupPlan,
+    cleanupPlanLoading,
     activeExtFilter,
     onTabChange,
     onSaveSnapshot,
     onDiffSnapshot,
+    onBatchTrash,
     onSelectCategory,
     onSelectExtension,
     onZoom,
@@ -102,6 +111,29 @@
   function groupSize(g: GroupEntry): number {
     return metric === 'disk' ? g.disk_size : g.logical_size;
   }
+
+  let selectedPlanIds = $state<number[]>([]);
+
+  function togglePlanId(id: number) {
+    if (selectedPlanIds.includes(id)) {
+      selectedPlanIds = selectedPlanIds.filter((x) => x !== id);
+    } else {
+      selectedPlanIds = [...selectedPlanIds, id];
+    }
+  }
+
+  function selectAllSafe() {
+    if (!cleanupPlan) return;
+    selectedPlanIds = cleanupPlan.items.filter((i) => i.tier === 'safe').map((i) => i.id);
+  }
+
+  let selectedPlanBytes = $derived.by(() => {
+    if (!cleanupPlan || selectedPlanIds.length === 0) return 0;
+    const set = new Set(selectedPlanIds);
+    return cleanupPlan.items
+      .filter((i) => set.has(i.id))
+      .reduce((acc, i) => acc + i.reclaimable_bytes, 0);
+  });
 </script>
 
 <div class="flex h-full flex-col border-t border-zinc-800/90 bg-zinc-950">
@@ -209,6 +241,24 @@
       >
         <History class="h-3.5 w-3.5 text-teal-400" />
         Snapshots
+      </button>
+
+      <button
+        onclick={() => onTabChange('plan')}
+        class="inline-flex cursor-pointer items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition {activeTab ===
+        'plan'
+          ? 'bg-zinc-800 text-white'
+          : 'text-zinc-400 hover:bg-zinc-900 hover:text-zinc-200'}"
+      >
+        <ShieldCheck class="h-3.5 w-3.5 text-emerald-400" />
+        Cleanup Plan
+        {#if cleanupPlan && cleanupPlan.total_items > 0}
+          <span
+            class="rounded bg-emerald-500/15 px-1.5 py-0.2 text-[10px] tabular-nums text-emerald-300"
+          >
+            {cleanupPlan.total_items}
+          </span>
+        {/if}
       </button>
     </div>
 
@@ -753,6 +803,99 @@
                 </div>
               {/if}
             </div>
+          </div>
+        {/if}
+      </div>
+    {:else if activeTab === 'plan'}
+      <div class="p-3 space-y-3 text-xs">
+        {#if cleanupPlanLoading}
+          <div class="py-8 text-center text-zinc-400">
+            Building tiered cleanup plan (bloat, duplicates, installers, empty dirs)...
+          </div>
+        {:else if !cleanupPlan || cleanupPlan.items.length === 0}
+          <div class="py-8 text-center text-zinc-500">
+            No cleanup recommendations found — this folder looks clean!
+          </div>
+        {:else}
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="flex items-center gap-3 text-[11px] tabular-nums">
+              <span class="text-emerald-400">Safe: {formatBytes(cleanupPlan.safe_bytes)}</span>
+              <span class="text-amber-300">Review: {formatBytes(cleanupPlan.review_bytes)}</span>
+              <span class="text-rose-400">Caution: {formatBytes(cleanupPlan.caution_bytes)}</span>
+            </div>
+
+            <div class="flex items-center gap-2">
+              <button
+                onclick={selectAllSafe}
+                class="cursor-pointer rounded-md border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1 text-[11px] font-medium text-emerald-300 hover:bg-emerald-500/20"
+              >
+                Select All Safe
+              </button>
+              {#if selectedPlanIds.length > 0}
+                <button
+                  onclick={() => {
+                    onBatchTrash([...selectedPlanIds]);
+                    selectedPlanIds = [];
+                  }}
+                  class="inline-flex cursor-pointer items-center gap-1.5 rounded-md bg-amber-600 px-3 py-1 text-[11px] font-medium text-white hover:bg-amber-500"
+                >
+                  <Trash2 class="h-3 w-3" />
+                  Trash {selectedPlanIds.length} ({formatBytes(selectedPlanBytes)})
+                </button>
+              {/if}
+            </div>
+          </div>
+
+          <div class="space-y-1">
+            {#each cleanupPlan.items as item (item.id)}
+              <div
+                class="flex items-center justify-between gap-2 rounded-lg border border-zinc-800/70 bg-zinc-900/40 px-2.5 py-1.5 hover:bg-zinc-900/80"
+              >
+                <div class="flex items-center gap-2.5 min-w-0">
+                  <input
+                    type="checkbox"
+                    checked={selectedPlanIds.includes(item.id)}
+                    onchange={() => togglePlanId(item.id)}
+                    class="rounded border-zinc-700 bg-zinc-900 accent-emerald-500"
+                  />
+                  <span
+                    class="shrink-0 rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase {item.tier ===
+                    'safe'
+                      ? 'bg-emerald-500/15 text-emerald-300'
+                      : item.tier === 'review'
+                        ? 'bg-amber-500/15 text-amber-300'
+                        : 'bg-rose-500/15 text-rose-300'}"
+                  >
+                    {item.tier}
+                  </span>
+                  <div class="min-w-0">
+                    <div class="truncate font-mono text-[11px] text-zinc-200" title={item.path}>
+                      {item.path}
+                    </div>
+                    <div class="truncate text-[10px] text-zinc-500">{item.reason}</div>
+                  </div>
+                </div>
+                <div class="flex items-center gap-2 shrink-0">
+                  <span class="font-mono text-[11px] tabular-nums text-zinc-200">
+                    {formatBytes(item.reclaimable_bytes)}
+                  </span>
+                  <button
+                    title="Reveal"
+                    onclick={() => onReveal(item.id)}
+                    class="cursor-pointer rounded p-1 text-zinc-400 hover:bg-zinc-700 hover:text-white"
+                  >
+                    <ExternalLink class="h-3 w-3" />
+                  </button>
+                  <button
+                    title="Move to Trash"
+                    onclick={() => onTrash(item.id)}
+                    class="cursor-pointer rounded p-1 text-zinc-400 hover:bg-rose-950/60 hover:text-rose-300"
+                  >
+                    <Trash2 class="h-3 w-3" />
+                  </button>
+                </div>
+              </div>
+            {/each}
           </div>
         {/if}
       </div>

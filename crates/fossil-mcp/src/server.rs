@@ -8,7 +8,9 @@ use fossil_core::arena::{FileArena, NodeFlags, NodeId, SizeMetric};
 use fossil_core::classify::{FileCategory, bloat_dir_reason};
 use fossil_core::cleanup;
 use fossil_core::grouping::{self, GroupBy, SortField};
+use fossil_core::hygiene;
 use fossil_core::ops;
+use fossil_core::planner::{self, CleanupPlanOptions};
 use fossil_core::scanner::{self, ScanOptions};
 use fossil_core::snapshot;
 use fossil_core::treemap;
@@ -253,6 +255,10 @@ impl McpServer {
             "diff_snapshots" => self.tool_diff_snapshots(args),
             "archive_path" => self.tool_archive_path(args),
             "render_treemap_svg" => self.tool_render_treemap_svg(args),
+            "generate_cleanup_plan" => self.tool_generate_cleanup_plan(args),
+            "find_largest_dirs" => self.tool_find_largest_dirs(args),
+            "find_empty_dirs" => self.tool_find_empty_dirs(args),
+            "find_broken_symlinks" => self.tool_find_broken_symlinks(args),
             "trash_paths" => self.tool_trash_paths(args),
             "reveal_in_file_manager" => self.tool_reveal(args),
             _ => Err(format!("Unknown tool: {name}")),
@@ -410,6 +416,33 @@ impl McpServer {
                     }),
                 )
             }
+            "smart-cleanup-plan" => {
+                let target = args.get("path").and_then(Value::as_str).unwrap_or("~");
+                let stale_days = args
+                    .get("stale_project_days")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(60);
+                JsonRpcResponse::ok(
+                    id,
+                    json!({
+                        "description": format!("Generate tiered cleanup plan for {target}"),
+                        "messages": [
+                            {
+                                "role": "user",
+                                "content": {
+                                    "type": "text",
+                                    "text": format!(
+                                        "Please run a smart storage cleanup plan for '{target}'.\n\
+                                         1. Call `generate_cleanup_plan` with path='{target}' and stale_project_days={stale_days}.\n\
+                                         2. Present findings grouped by risk tier (`safe`, `review`, `caution`) with exact reclaimable bytes.\n\
+                                         3. Ask which tier or items I want to clean, then run `trash_paths` with `dry_run=true` first to confirm."
+                                    )
+                                }
+                            }
+                        ]
+                    }),
+                )
+            }
             _ => JsonRpcResponse::err(id, -32602, format!("Unknown prompt: {name}")),
         }
     }
@@ -420,12 +453,14 @@ impl McpServer {
         same_filesystem: bool,
         skip_hidden: bool,
         threads: Option<usize>,
+        exclude_patterns: Vec<String>,
     ) -> Result<(), String> {
         self.cancel_token.store(false, Ordering::SeqCst);
         let options = ScanOptions {
             same_filesystem,
             skip_hidden,
             threads,
+            exclude_patterns,
         };
         let arena = scanner::scan_directory(path, &options, &self.cancel_token, |_| {})?;
         let now_ms = SystemTime::now()
@@ -461,7 +496,7 @@ impl McpServer {
                     }
                 }
             }
-            self.scan_and_cache(target, true, false, None)?;
+            self.scan_and_cache(target, true, false, None, Vec::new())?;
             return Ok(0);
         }
 
@@ -490,9 +525,25 @@ impl McpServer {
             .get("threads")
             .and_then(Value::as_u64)
             .map(|t| t as usize);
+        let exclude_patterns: Vec<String> = args
+            .get("exclude")
+            .and_then(Value::as_array)
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_owned)
+                    .collect()
+            })
+            .unwrap_or_default();
         let metric = parse_metric(args.get("metric").and_then(Value::as_str))?;
 
-        self.scan_and_cache(target_path, same_filesystem, skip_hidden, threads)?;
+        self.scan_and_cache(
+            target_path,
+            same_filesystem,
+            skip_hidden,
+            threads,
+            exclude_patterns,
+        )?;
 
         let guard = self.arena.read();
         let arena = guard.as_ref().ok_or("Scan failed to populate cache")?;
@@ -1313,6 +1364,125 @@ impl McpServer {
             "height": height,
             "svg_bytes": svg.len(),
             "svg": svg
+        });
+        Ok((summary_text, payload))
+    }
+
+    fn tool_generate_cleanup_plan(&self, args: &Value) -> Result<(String, Value), String> {
+        let path = args.get("path").and_then(Value::as_str);
+        let metric = parse_metric(args.get("metric").and_then(Value::as_str))?;
+        let defaults = CleanupPlanOptions::default();
+        let opts = CleanupPlanOptions {
+            stale_project_days: args
+                .get("stale_project_days")
+                .and_then(Value::as_u64)
+                .unwrap_or(defaults.stale_project_days),
+            min_duplicate_bytes: args
+                .get("min_duplicate_bytes")
+                .and_then(Value::as_u64)
+                .unwrap_or(defaults.min_duplicate_bytes),
+            old_installer_days: args
+                .get("old_installer_days")
+                .and_then(Value::as_u64)
+                .unwrap_or(defaults.old_installer_days),
+            old_large_file_days: args
+                .get("old_large_file_days")
+                .and_then(Value::as_u64)
+                .unwrap_or(defaults.old_large_file_days),
+            old_large_file_min_bytes: defaults.old_large_file_min_bytes,
+            limit: args
+                .get("limit")
+                .and_then(Value::as_u64)
+                .map_or(defaults.limit, |l| l as usize)
+                .clamp(1, 500),
+            metric,
+        };
+
+        let root_id = self.resolve_arena_root(path)?;
+        let guard = self.arena.read();
+        let arena = guard.as_ref().ok_or("No scanned directory in cache")?;
+
+        let plan = planner::build_cleanup_plan(arena, root_id, opts);
+        let summary_text = format!(
+            "Cleanup plan: {} recommendation(s) totaling {} reclaimable (Safe: {}, Review: {}, Caution: {})",
+            plan.total_items,
+            format_bytes(plan.total_reclaimable_bytes),
+            format_bytes(plan.safe_bytes),
+            format_bytes(plan.review_bytes),
+            format_bytes(plan.caution_bytes)
+        );
+        let payload = serde_json::to_value(&plan).map_err(|e| e.to_string())?;
+        Ok((summary_text, payload))
+    }
+
+    fn tool_find_largest_dirs(&self, args: &Value) -> Result<(String, Value), String> {
+        let path = args.get("path").and_then(Value::as_str);
+        let sort_by_files = args
+            .get("sort_by_files")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let limit = args
+            .get("limit")
+            .and_then(Value::as_u64)
+            .map_or(30, |l| l as usize)
+            .clamp(1, 500);
+        let metric = parse_metric(args.get("metric").and_then(Value::as_str))?;
+
+        let root_id = self.resolve_arena_root(path)?;
+        let guard = self.arena.read();
+        let arena = guard.as_ref().ok_or("No scanned directory in cache")?;
+
+        let dirs = hygiene::find_largest_dirs(arena, root_id, metric, sort_by_files, limit);
+        let summary_text = format!(
+            "Found {} heaviest direct-content directories (sorted by {})",
+            dirs.len(),
+            if sort_by_files { "file count" } else { "size" }
+        );
+        let payload = json!({
+            "sort_by_files": sort_by_files,
+            "dirs": dirs
+        });
+        Ok((summary_text, payload))
+    }
+
+    fn tool_find_empty_dirs(&self, args: &Value) -> Result<(String, Value), String> {
+        let path = args.get("path").and_then(Value::as_str);
+        let limit = args
+            .get("limit")
+            .and_then(Value::as_u64)
+            .map_or(100, |l| l as usize)
+            .clamp(1, 500);
+
+        let root_id = self.resolve_arena_root(path)?;
+        let guard = self.arena.read();
+        let arena = guard.as_ref().ok_or("No scanned directory in cache")?;
+
+        let dirs = hygiene::find_empty_dirs(arena, root_id, limit);
+        let summary_text = format!("Found {} empty directory(ies).", dirs.len());
+        let payload = json!({
+            "total": dirs.len(),
+            "dirs": dirs
+        });
+        Ok((summary_text, payload))
+    }
+
+    fn tool_find_broken_symlinks(&self, args: &Value) -> Result<(String, Value), String> {
+        let path = args.get("path").and_then(Value::as_str);
+        let limit = args
+            .get("limit")
+            .and_then(Value::as_u64)
+            .map_or(100, |l| l as usize)
+            .clamp(1, 500);
+
+        let root_id = self.resolve_arena_root(path)?;
+        let guard = self.arena.read();
+        let arena = guard.as_ref().ok_or("No scanned directory in cache")?;
+
+        let links = hygiene::find_broken_symlinks(arena, root_id, limit);
+        let summary_text = format!("Found {} broken symlink(s).", links.len());
+        let payload = json!({
+            "total": links.len(),
+            "links": links
         });
         Ok((summary_text, payload))
     }
