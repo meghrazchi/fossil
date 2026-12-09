@@ -85,7 +85,7 @@ mod tests {
         let tools_resp: Value =
             serde_json::from_str(&server.handle_line(&tools_req.to_string()).unwrap()).unwrap();
         let tools = tools_resp["result"]["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 18);
+        assert_eq!(tools.len(), 23);
         assert!(tools.iter().any(|t| t["name"] == "list_children"));
         assert!(tools.iter().any(|t| t["name"] == "get_cache_status"));
         assert!(tools.iter().any(|t| t["name"] == "get_directory_tree"));
@@ -96,6 +96,11 @@ mod tests {
         assert!(tools.iter().any(|t| t["name"] == "get_dev_caches_summary"));
         assert!(tools.iter().any(|t| t["name"] == "find_stale_projects"));
         assert!(tools.iter().any(|t| t["name"] == "find_cloud_placeholders"));
+        assert!(tools.iter().any(|t| t["name"] == "save_snapshot"));
+        assert!(tools.iter().any(|t| t["name"] == "list_snapshots"));
+        assert!(tools.iter().any(|t| t["name"] == "diff_snapshots"));
+        assert!(tools.iter().any(|t| t["name"] == "archive_path"));
+        assert!(tools.iter().any(|t| t["name"] == "render_treemap_svg"));
 
         // Resources list & read
         let res_req = json!({ "jsonrpc": "2.0", "id": 11, "method": "resources/list" });

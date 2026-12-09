@@ -187,6 +187,11 @@ All Fossil MCP tools provide **Tool Annotations** (`readOnlyHint`, `destructiveH
 | **`get_dev_caches_summary`**  | `readOnlyHint: true`    | Audits global developer & local AI caches (Xcode, Docker, Homebrew, Cargo, npm/pnpm, pip/uv, Ollama, HF).     |
 | **`find_stale_projects`**     | `readOnlyHint: true`    | Finds regeneratable bloat dirs (`node_modules`, `target`, `.venv`) in projects untouched for >= N days.       |
 | **`find_cloud_placeholders`** | `readOnlyHint: true`    | Lists cloud-only offloaded placeholder files (iCloud/OneDrive stubs taking 0 local disk bytes).               |
+| **`save_snapshot`**           | `readOnlyHint: false`   | Saves a lightweight directory-size snapshot of the scanned directory to track growth over time.               |
+| **`list_snapshots`**          | `readOnlyHint: true`    | Lists saved storage snapshots sorted newest-first, optionally filtered by root path.                          |
+| **`diff_snapshots`**          | `readOnlyHint: true`    | Compares two snapshots (or a snapshot vs. live scan) to pinpoint which directories grew or shrank.            |
+| **`archive_path`**            | `destructiveHint: true` | Compresses a file or directory into `.tar.gz` with optional verified Trash of the original and `dry_run`.     |
+| **`render_treemap_svg`**      | `readOnlyHint: true`    | Renders a self-contained dark-mode SVG treemap of the current or specified directory.                         |
 | **`trash_paths`**             | `destructiveHint: true` | Safely moves files or directories to the OS Trash (protected system paths blocked). Supports `dry_run: true`. |
 | **`reveal_in_file_manager`**  | `readOnlyHint: true`    | Highlights a file or folder in Finder, File Explorer, or Linux file manager.                                  |
 

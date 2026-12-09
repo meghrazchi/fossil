@@ -309,6 +309,136 @@ fn push_rect(
     out.push(flags);
 }
 
+/// Renders a self-contained dark-mode SVG treemap from `compute_treemap_binary`
+/// with category colors, labels on sufficiently large blocks, and hover tooltips.
+#[must_use]
+pub fn render_treemap_svg(
+    arena: &FileArena,
+    root_id: NodeId,
+    width: f32,
+    height: f32,
+    metric: SizeMetric,
+    max_depth: u8,
+) -> String {
+    use std::fmt::Write;
+
+    let w = width.clamp(200.0, 4096.0);
+    let h = height.clamp(120.0, 4096.0);
+    let bytes = compute_treemap_binary(arena, root_id, w, h, metric, None, max_depth);
+
+    let mut svg = String::with_capacity(bytes.len() * 4 + 512);
+    let _ = writeln!(
+        svg,
+        r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {w:.0} {h:.0}" width="{w:.0}" height="{h:.0}" style="background:#09090b;font-family:system-ui,-apple-system,sans-serif">"##
+    );
+
+    for chunk in bytes.chunks_exact(RECT_STRIDE) {
+        let x = f32::from_le_bytes(chunk[0..4].try_into().unwrap());
+        let y = f32::from_le_bytes(chunk[4..8].try_into().unwrap());
+        let rw = f32::from_le_bytes(chunk[8..12].try_into().unwrap());
+        let rh = f32::from_le_bytes(chunk[12..16].try_into().unwrap());
+        let node_id = u32::from_le_bytes(chunk[16..20].try_into().unwrap());
+        let size = u64::from_le_bytes(chunk[20..28].try_into().unwrap());
+        let cat_idx = chunk[28];
+        let kind = chunk[30];
+
+        let fill = if kind == NodeKind::Directory as u8 {
+            "#18181b"
+        } else {
+            category_hex_color(cat_idx)
+        };
+        let stroke = if kind == NodeKind::Directory as u8 {
+            "#3f3f46"
+        } else {
+            "#09090b"
+        };
+
+        let name = xml_escape(arena.node_name(node_id));
+        let full_path = xml_escape(&arena.full_path(node_id).to_string_lossy());
+        let size_label = format_svg_bytes(size);
+
+        let _ = write!(
+            svg,
+            r##"<g><title>{full_path} ({size_label})</title><rect x="{x:.1}" y="{y:.1}" width="{rw:.1}" height="{rh:.1}" rx="2" fill="{fill}" stroke="{stroke}" stroke-width="1" fill-opacity="0.88"/>"##
+        );
+
+        if rw >= 64.0 && rh >= 22.0 {
+            let max_chars = ((rw - 10.0) / 6.5).max(4.0) as usize;
+            let raw_name = arena.node_name(node_id);
+            let truncated = if raw_name.chars().count() > max_chars {
+                let mut s: String = raw_name.chars().take(max_chars.saturating_sub(1)).collect();
+                s.push('…');
+                xml_escape(&s)
+            } else {
+                name
+            };
+            let tx = x + 5.0;
+            let ty = y + 14.0;
+            let _ = write!(
+                svg,
+                r##"<text x="{tx:.1}" y="{ty:.1}" fill="#fafafa" font-size="11" font-weight="600">{truncated}</text>"##
+            );
+            if rh >= 36.0 && kind != NodeKind::Directory as u8 {
+                let ty2 = y + 28.0;
+                let _ = write!(
+                    svg,
+                    r##"<text x="{tx:.1}" y="{ty2:.1}" fill="#e4e4e7" font-size="10" opacity="0.85">{size_label}</text>"##
+                );
+            }
+        }
+
+        svg.push_str("</g>\n");
+    }
+
+    svg.push_str("</svg>\n");
+    svg
+}
+
+fn category_hex_color(cat: u8) -> &'static str {
+    match cat {
+        0 => "#ef4444", // video
+        1 => "#f97316", // disk_image
+        2 => "#f59e0b", // archive
+        3 => "#10b981", // build_artifact
+        4 => "#06b6d4", // image
+        5 => "#3b82f6", // audio
+        6 => "#6366f1", // application
+        7 => "#a855f7", // document
+        8 => "#ec4899", // system_cache
+        _ => "#64748b", // other
+    }
+}
+
+fn xml_escape(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    for ch in input.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&apos;"),
+            _ => out.push(ch),
+        }
+    }
+    out
+}
+
+fn format_svg_bytes(bytes: u64) -> String {
+    const UNITS: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];
+    let mut val = bytes as f64;
+    let mut unit = 0usize;
+    while val >= 1024.0 && unit + 1 < UNITS.len() {
+        val /= 1024.0;
+        unit += 1;
+    }
+    if unit == 0 {
+        format!("{bytes} B")
+    } else {
+        format!("{val:.1} {}", UNITS[unit])
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -324,5 +454,10 @@ mod tests {
 
         let bytes = compute_treemap_binary(&arena, 0, 800.0, 600.0, SizeMetric::Disk, None, 2);
         assert_eq!(bytes.len(), 2 * RECT_STRIDE);
+
+        let svg = render_treemap_svg(&arena, 0, 800.0, 600.0, SizeMetric::Disk, 2);
+        assert!(svg.starts_with("<svg "));
+        assert!(svg.contains("a.mp4"));
+        assert!(svg.contains("</svg>"));
     }
 }
