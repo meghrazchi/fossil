@@ -350,6 +350,95 @@ pub fn tool_definitions() -> Value {
             }
         },
         {
+            "name": "save_snapshot",
+            "description": "Save a lightweight directory-size snapshot of the cached/scanned directory to disk so future scans can be diffed to see what grew.",
+            "annotations": {
+                "readOnlyHint": false,
+                "destructiveHint": false,
+                "openWorldHint": false
+            },
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "path": { "type": "string", "description": "Optional directory path (uses cached scan if omitted)" },
+                    "label": { "type": "string", "description": "Optional human-readable label (e.g. 'before-cleanup')" },
+                    "max_depth": { "type": "integer", "minimum": 1, "maximum": 8, "description": "Directory depth to capture (default 4)" },
+                    "min_bytes": { "type": "integer", "minimum": 0, "description": "Minimum directory size in bytes to record (default 1048576 = 1 MB)" }
+                }
+            }
+        },
+        {
+            "name": "list_snapshots",
+            "description": "List saved storage snapshots sorted newest-first, optionally filtered by root path.",
+            "annotations": {
+                "readOnlyHint": true,
+                "destructiveHint": false,
+                "openWorldHint": false
+            },
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "root_path": { "type": "string", "description": "Optional root path filter" }
+                }
+            }
+        },
+        {
+            "name": "diff_snapshots",
+            "description": "Compare two saved snapshots—or compare a saved snapshot against the live cached scan—to pinpoint which directories grew or shrank.",
+            "annotations": {
+                "readOnlyHint": true,
+                "destructiveHint": false,
+                "openWorldHint": false
+            },
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "from_snapshot_id": { "type": "string", "description": "Baseline snapshot ID to compare from" },
+                    "to_snapshot_id": { "type": "string", "description": "Optional newer snapshot ID (if omitted, compares against the live cached scan)" },
+                    "limit": { "type": "integer", "minimum": 1, "maximum": 200, "description": "Maximum directories per diff section (default 25)" }
+                },
+                "required": ["from_snapshot_id"]
+            }
+        },
+        {
+            "name": "archive_path",
+            "description": "Compress a file or directory into a .tar.gz archive (protected system paths blocked), with optional verified Trash of the original and dry_run preview.",
+            "annotations": {
+                "readOnlyHint": false,
+                "destructiveHint": true,
+                "openWorldHint": false
+            },
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "path": { "type": "string", "description": "Source file or directory path to archive" },
+                    "output_path": { "type": "string", "description": "Optional destination .tar.gz path (defaults to <path>.tar.gz)" },
+                    "trash_original": { "type": "boolean", "description": "Move original to OS Trash after verifying archive succeeded (default false)" },
+                    "dry_run": { "type": "boolean", "description": "Simulate archiving without writing files or trashing (default false)" }
+                },
+                "required": ["path"]
+            }
+        },
+        {
+            "name": "render_treemap_svg",
+            "description": "Render a lightweight, self-contained dark-mode SVG treemap of the cached/scanned directory.",
+            "annotations": {
+                "readOnlyHint": true,
+                "destructiveHint": false,
+                "openWorldHint": false
+            },
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "path": { "type": "string", "description": "Optional directory path (uses cached scan if omitted)" },
+                    "width": { "type": "number", "minimum": 200, "maximum": 4096, "description": "SVG width in pixels (default 1000)" },
+                    "height": { "type": "number", "minimum": 120, "maximum": 4096, "description": "SVG height in pixels (default 600)" },
+                    "max_depth": { "type": "integer", "minimum": 1, "maximum": 5, "description": "Nesting depth (default 3)" },
+                    "metric": { "type": "string", "enum": ["disk", "logical"] }
+                }
+            }
+        },
+        {
             "name": "trash_paths",
             "description": "Safely move files or directories to the OS Trash / Recycle Bin (protected paths blocked) with optional dry-run preview and incremental cache update.",
             "annotations": {

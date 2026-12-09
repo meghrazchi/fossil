@@ -113,6 +113,53 @@ export interface DevCachesReport {
   caches: DevCacheEntry[];
 }
 
+export interface SnapshotSummary {
+  id: string;
+  label?: string;
+  root_path: string;
+  created_at_epoch_ms: number;
+  total_disk_bytes: number;
+  total_logical_bytes: number;
+  total_files: number;
+  entries_count: number;
+}
+
+export interface DirDelta {
+  rel_path: string;
+  old_disk_bytes: number;
+  new_disk_bytes: number;
+  delta_disk_bytes: number;
+  old_files: number;
+  new_files: number;
+  delta_files: number;
+}
+
+export interface SnapshotDiff {
+  from_id: string;
+  to_id: string;
+  root_path: string;
+  elapsed_seconds: number;
+  old_disk_bytes: number;
+  new_disk_bytes: number;
+  delta_disk_bytes: number;
+  delta_logical_bytes: number;
+  delta_files: number;
+  top_grown: DirDelta[];
+  top_shrunk: DirDelta[];
+  newly_added: DirDelta[];
+  removed: DirDelta[];
+}
+
+export interface ArchiveResult {
+  source_path: string;
+  archive_path: string;
+  original_bytes: number;
+  archived_bytes: number;
+  saved_bytes: number;
+  compression_ratio: number;
+  trashed_original: boolean;
+}
+
 export interface NodeItem {
   id: number;
   parent: number;

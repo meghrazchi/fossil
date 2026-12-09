@@ -253,3 +253,45 @@ export async function findDuplicateFiles(
 export async function getDevCaches(): Promise<import('./types').DevCachesReport> {
   return invoke<import('./types').DevCachesReport>('get_dev_caches');
 }
+
+export async function saveSnapshot(label?: string): Promise<import('./types').SnapshotSummary> {
+  return invoke<import('./types').SnapshotSummary>('save_snapshot', { label });
+}
+
+export async function listSnapshots(
+  rootPath?: string,
+): Promise<import('./types').SnapshotSummary[]> {
+  return invoke<import('./types').SnapshotSummary[]>('list_snapshots', { rootPath });
+}
+
+export async function diffSnapshotWithCurrent(
+  fromSnapshotId: string,
+  limit = 25,
+): Promise<import('./types').SnapshotDiff> {
+  return invoke<import('./types').SnapshotDiff>('diff_snapshot_with_current', {
+    fromSnapshotId,
+    limit,
+  });
+}
+
+export async function archiveNode(
+  nodeId: number,
+  trashOriginal = false,
+): Promise<import('./types').ArchiveResult> {
+  return invoke<import('./types').ArchiveResult>('archive_node', {
+    nodeId,
+    trashOriginal,
+  });
+}
+
+export async function exportTreemapSvg(
+  rootId: number,
+  metric: SizeMetric,
+  outputPath: string,
+): Promise<string> {
+  return invoke<string>('export_treemap_svg', {
+    rootId,
+    metric,
+    outputPath,
+  });
+}

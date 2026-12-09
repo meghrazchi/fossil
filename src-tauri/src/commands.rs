@@ -2,12 +2,14 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use fossil_core::archive::{self, ArchiveResult};
 use fossil_core::arena::{FileArena, NodeId, ScanWarning, SizeMetric};
 use fossil_core::classify::FileCategory;
 use fossil_core::cleanup::{self, DevCachesReport, DuplicateReport};
 use fossil_core::grouping::{self, GroupBy, GroupEntry, NodeItem, SortField};
 use fossil_core::ops;
 use fossil_core::scanner::{self, ScanOptions, ScanProgress};
+use fossil_core::snapshot::{self, SnapshotDiff, SnapshotSummary};
 use fossil_core::treemap;
 use fossil_core::volumes::{self, QuickTarget, VolumeInfo};
 use parking_lot::{Mutex, RwLock};
@@ -606,4 +608,90 @@ pub async fn get_dev_caches() -> Result<DevCachesReport, String> {
     tauri::async_runtime::spawn_blocking(cleanup::scan_dev_caches)
         .await
         .map_err(|e| format!("Dev cache scan failed: {e}"))
+}
+
+#[tauri::command]
+pub fn save_snapshot(
+    label: Option<String>,
+    state: State<'_, AppState>,
+) -> Result<SnapshotSummary, String> {
+    let guard = state.arena.read();
+    let arena = guard.as_ref().ok_or("No active scan")?;
+    let snap = snapshot::build_snapshot(arena, 0, label, 4, 1_048_576);
+    let dir = snapshot::default_snapshots_dir();
+    snapshot::save_snapshot_to_dir(&dir, &snap)?;
+    Ok(SnapshotSummary {
+        id: snap.id,
+        label: snap.label,
+        root_path: snap.root_path,
+        created_at_epoch_ms: snap.created_at_epoch_ms,
+        total_disk_bytes: snap.total_disk_bytes,
+        total_logical_bytes: snap.total_logical_bytes,
+        total_files: snap.total_files,
+        entries_count: snap.entries.len(),
+    })
+}
+
+#[tauri::command]
+pub fn list_snapshots(root_path: Option<String>) -> Result<Vec<SnapshotSummary>, String> {
+    let dir = snapshot::default_snapshots_dir();
+    snapshot::list_snapshots_in_dir(&dir, root_path.as_deref())
+}
+
+#[tauri::command]
+pub fn diff_snapshot_with_current(
+    from_snapshot_id: String,
+    limit: Option<usize>,
+    state: State<'_, AppState>,
+) -> Result<SnapshotDiff, String> {
+    let dir = snapshot::default_snapshots_dir();
+    let old = snapshot::load_snapshot_from_dir(&dir, &from_snapshot_id)?;
+    let guard = state.arena.read();
+    let arena = guard.as_ref().ok_or("No active scan")?;
+    let current = snapshot::build_snapshot(arena, 0, Some("current".to_owned()), old.max_depth, 0);
+    Ok(snapshot::diff_snapshots(
+        &old,
+        &current,
+        limit.unwrap_or(25),
+    ))
+}
+
+#[tauri::command]
+pub async fn archive_node(
+    node_id: NodeId,
+    trash_original: bool,
+    state: State<'_, AppState>,
+) -> Result<ArchiveResult, String> {
+    let path = {
+        let guard = state.arena.read();
+        let arena = guard.as_ref().ok_or("No active scan")?;
+        arena.full_path(node_id)
+    };
+    let res = tauri::async_runtime::spawn_blocking(move || {
+        archive::archive_path(&path, None, trash_original)
+    })
+    .await
+    .map_err(|e| format!("Archive task failed: {e}"))??;
+
+    if res.trashed_original
+        && let Some(ref mut arena) = *state.arena.write()
+    {
+        arena.mark_deleted(node_id);
+    }
+    Ok(res)
+}
+
+#[tauri::command]
+pub fn export_treemap_svg(
+    root_id: NodeId,
+    metric: SizeMetric,
+    output_path: String,
+    state: State<'_, AppState>,
+) -> Result<String, String> {
+    let guard = state.arena.read();
+    let arena = guard.as_ref().ok_or("No active scan")?;
+    let svg = treemap::render_treemap_svg(arena, root_id, 1280.0, 760.0, metric, 3);
+    std::fs::write(&output_path, svg)
+        .map_err(|e| format!("Failed writing SVG to {output_path}: {e}"))?;
+    Ok(output_path)
 }

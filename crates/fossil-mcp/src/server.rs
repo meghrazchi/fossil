@@ -3,12 +3,15 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use fossil_core::archive;
 use fossil_core::arena::{FileArena, NodeFlags, NodeId, SizeMetric};
 use fossil_core::classify::{FileCategory, bloat_dir_reason};
 use fossil_core::cleanup;
 use fossil_core::grouping::{self, GroupBy, SortField};
 use fossil_core::ops;
 use fossil_core::scanner::{self, ScanOptions};
+use fossil_core::snapshot;
+use fossil_core::treemap;
 use fossil_core::volumes;
 use parking_lot::RwLock;
 use serde_json::{Value, json};
@@ -245,6 +248,11 @@ impl McpServer {
             "get_dev_caches_summary" => self.tool_get_dev_caches_summary(),
             "find_stale_projects" => self.tool_find_stale_projects(args),
             "find_cloud_placeholders" => self.tool_find_cloud_placeholders(args),
+            "save_snapshot" => self.tool_save_snapshot(args),
+            "list_snapshots" => self.tool_list_snapshots(args),
+            "diff_snapshots" => self.tool_diff_snapshots(args),
+            "archive_path" => self.tool_archive_path(args),
+            "render_treemap_svg" => self.tool_render_treemap_svg(args),
             "trash_paths" => self.tool_trash_paths(args),
             "reveal_in_file_manager" => self.tool_reveal(args),
             _ => Err(format!("Unknown tool: {name}")),
@@ -1107,6 +1115,204 @@ impl McpServer {
             "total_placeholders": items.len(),
             "total_logical_bytes": total_logical,
             "items": items
+        });
+        Ok((summary_text, payload))
+    }
+
+    fn tool_save_snapshot(&self, args: &Value) -> Result<(String, Value), String> {
+        let path = args.get("path").and_then(Value::as_str);
+        let label = args.get("label").and_then(Value::as_str).map(str::to_owned);
+        let max_depth = args
+            .get("max_depth")
+            .and_then(Value::as_u64)
+            .map_or(4, |d| d as usize);
+        let min_bytes = args
+            .get("min_bytes")
+            .and_then(Value::as_u64)
+            .unwrap_or(1_048_576);
+
+        let root_id = self.resolve_arena_root(path)?;
+        let guard = self.arena.read();
+        let arena = guard.as_ref().ok_or("No scanned directory in cache")?;
+
+        let snap = snapshot::build_snapshot(arena, root_id, label, max_depth, min_bytes);
+        let dir = snapshot::default_snapshots_dir();
+        let saved_path = snapshot::save_snapshot_to_dir(&dir, &snap)?;
+
+        let summary_text = format!(
+            "Saved snapshot '{}' for '{}' ({} disk, {} dirs recorded)",
+            snap.id,
+            snap.root_path,
+            format_bytes(snap.total_disk_bytes),
+            snap.entries.len()
+        );
+        let payload = json!({
+            "id": snap.id,
+            "label": snap.label,
+            "root_path": snap.root_path,
+            "created_at_epoch_ms": snap.created_at_epoch_ms,
+            "total_disk_bytes": snap.total_disk_bytes,
+            "total_logical_bytes": snap.total_logical_bytes,
+            "total_files": snap.total_files,
+            "entries_count": snap.entries.len(),
+            "snapshot_file": saved_path.to_string_lossy()
+        });
+        Ok((summary_text, payload))
+    }
+
+    fn tool_list_snapshots(&self, args: &Value) -> Result<(String, Value), String> {
+        let root_filter = args
+            .get("root_path")
+            .and_then(Value::as_str)
+            .map(|p| expand_path(Path::new(p)).to_string_lossy().into_owned());
+        let dir = snapshot::default_snapshots_dir();
+        let snapshots = snapshot::list_snapshots_in_dir(&dir, root_filter.as_deref())?;
+
+        let summary_text = format!("Found {} saved snapshot(s).", snapshots.len());
+        let payload = json!({
+            "total": snapshots.len(),
+            "snapshots": snapshots
+        });
+        Ok((summary_text, payload))
+    }
+
+    fn tool_diff_snapshots(&self, args: &Value) -> Result<(String, Value), String> {
+        let from_id = args
+            .get("from_snapshot_id")
+            .and_then(Value::as_str)
+            .ok_or("Missing required argument: 'from_snapshot_id'")?;
+        let to_id = args.get("to_snapshot_id").and_then(Value::as_str);
+        let limit = args
+            .get("limit")
+            .and_then(Value::as_u64)
+            .map_or(25, |l| l as usize)
+            .clamp(1, 200);
+
+        let dir = snapshot::default_snapshots_dir();
+        let old_snap = snapshot::load_snapshot_from_dir(&dir, from_id)?;
+        let new_snap = if let Some(tid) = to_id {
+            snapshot::load_snapshot_from_dir(&dir, tid)?
+        } else {
+            let guard = self.arena.read();
+            let arena = guard.as_ref().ok_or(
+                "No live scan in cache. Pass 'to_snapshot_id' or run scan_directory first.",
+            )?;
+            snapshot::build_snapshot(
+                arena,
+                0,
+                Some("live-scan".to_owned()),
+                old_snap.max_depth,
+                0,
+            )
+        };
+
+        let diff = snapshot::diff_snapshots(&old_snap, &new_snap, limit);
+        let sign = if diff.delta_disk_bytes >= 0 { "+" } else { "-" };
+        let summary_text = format!(
+            "Diff '{}' -> '{}': {}{} disk ({} grown, {} shrunk, {} added, {} removed)",
+            diff.from_id,
+            diff.to_id,
+            sign,
+            format_bytes(diff.delta_disk_bytes.unsigned_abs()),
+            diff.top_grown.len(),
+            diff.top_shrunk.len(),
+            diff.newly_added.len(),
+            diff.removed.len()
+        );
+        let payload = serde_json::to_value(&diff).map_err(|e| e.to_string())?;
+        Ok((summary_text, payload))
+    }
+
+    fn tool_archive_path(&self, args: &Value) -> Result<(String, Value), String> {
+        self.policy.check_write_allowed()?;
+
+        let path_str = args
+            .get("path")
+            .and_then(Value::as_str)
+            .ok_or("Missing required argument: 'path'")?;
+        let source = self.policy.check_path_allowed(Path::new(path_str))?;
+        let output = match args.get("output_path").and_then(Value::as_str) {
+            Some(out_str) => Some(self.policy.check_path_allowed(Path::new(out_str))?),
+            None => None,
+        };
+        let trash_original = args
+            .get("trash_original")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let dry_run = args
+            .get("dry_run")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+
+        if ops::is_protected_path(&source) {
+            return Err(format!(
+                "Refusing to archive protected system path: {}",
+                source.display()
+            ));
+        }
+
+        if dry_run {
+            let summary_text = format!(
+                "[DRY RUN] Would archive '{}' to .tar.gz (trash_original={trash_original})",
+                source.display()
+            );
+            let payload = json!({
+                "dry_run": true,
+                "source_path": source.to_string_lossy(),
+                "output_path": output.as_ref().map(|p| p.to_string_lossy().into_owned()),
+                "trash_original": trash_original
+            });
+            return Ok((summary_text, payload));
+        }
+
+        let res = archive::archive_path(&source, output.as_deref(), trash_original)?;
+        if res.trashed_original
+            && let Some(ref mut arena) = *self.arena.write()
+            && let Some(id) = arena.find_node_by_path(&source)
+        {
+            arena.mark_deleted(id);
+        }
+
+        let summary_text = format!(
+            "Archived '{}' -> '{}' ({} -> {}, ratio {:.1}%, trashed_original={})",
+            res.source_path,
+            res.archive_path,
+            format_bytes(res.original_bytes),
+            format_bytes(res.archived_bytes),
+            res.compression_ratio * 100.0,
+            res.trashed_original
+        );
+        let payload = serde_json::to_value(&res).map_err(|e| e.to_string())?;
+        Ok((summary_text, payload))
+    }
+
+    fn tool_render_treemap_svg(&self, args: &Value) -> Result<(String, Value), String> {
+        let path = args.get("path").and_then(Value::as_str);
+        let width = args.get("width").and_then(Value::as_f64).unwrap_or(1000.0) as f32;
+        let height = args.get("height").and_then(Value::as_f64).unwrap_or(600.0) as f32;
+        let max_depth = args
+            .get("max_depth")
+            .and_then(Value::as_u64)
+            .map_or(3, |d| d as u8);
+        let metric = parse_metric(args.get("metric").and_then(Value::as_str))?;
+
+        let root_id = self.resolve_arena_root(path)?;
+        let guard = self.arena.read();
+        let arena = guard.as_ref().ok_or("No scanned directory in cache")?;
+
+        let svg = treemap::render_treemap_svg(arena, root_id, width, height, metric, max_depth);
+        let summary_text = format!(
+            "Rendered SVG treemap ({:.0}x{:.0}, {} bytes) for '{}'",
+            width,
+            height,
+            svg.len(),
+            arena.full_path(root_id).display()
+        );
+        let payload = json!({
+            "width": width,
+            "height": height,
+            "svg_bytes": svg.len(),
+            "svg": svg
         });
         Ok((summary_text, payload))
     }

@@ -11,6 +11,8 @@
     BarChart3,
     Copy,
     HardDrive,
+    History,
+    Camera,
   } from '@lucide/svelte';
   import { CATEGORY_BY_KEY } from '../lib/colors';
   import { formatBytes, formatCount, formatDate, formatPercent } from '../lib/format';
@@ -21,10 +23,19 @@
     GroupEntry,
     NodeItem,
     SizeMetric,
+    SnapshotDiff,
+    SnapshotSummary,
   } from '../lib/types';
 
   export type InspectorTab =
-    'largest' | 'category' | 'extension' | 'bloat' | 'tiers' | 'duplicates' | 'caches';
+    | 'largest'
+    | 'category'
+    | 'extension'
+    | 'bloat'
+    | 'tiers'
+    | 'duplicates'
+    | 'caches'
+    | 'snapshots';
 
   interface Props {
     activeTab: InspectorTab;
@@ -40,8 +51,13 @@
     duplicatesLoading: boolean;
     devCachesReport: DevCachesReport | null;
     devCachesLoading: boolean;
+    snapshots: SnapshotSummary[];
+    snapshotDiff: SnapshotDiff | null;
+    snapshotsLoading: boolean;
     activeExtFilter: string | null;
     onTabChange: (tab: InspectorTab) => void;
+    onSaveSnapshot: () => void;
+    onDiffSnapshot: (id: string) => void;
     onSelectCategory: (cat: FileCategory | null) => void;
     onSelectExtension: (ext: string | null) => void;
     onZoom: (nodeId: number) => void;
@@ -64,8 +80,13 @@
     duplicatesLoading,
     devCachesReport,
     devCachesLoading,
+    snapshots,
+    snapshotDiff,
+    snapshotsLoading,
     activeExtFilter,
     onTabChange,
+    onSaveSnapshot,
+    onDiffSnapshot,
     onSelectCategory,
     onSelectExtension,
     onZoom,
@@ -177,6 +198,17 @@
       >
         <HardDrive class="h-3.5 w-3.5 text-indigo-400" />
         Dev &amp; AI Caches
+      </button>
+
+      <button
+        onclick={() => onTabChange('snapshots')}
+        class="inline-flex cursor-pointer items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition {activeTab ===
+        'snapshots'
+          ? 'bg-zinc-800 text-white'
+          : 'text-zinc-400 hover:bg-zinc-900 hover:text-zinc-200'}"
+      >
+        <History class="h-3.5 w-3.5 text-teal-400" />
+        Snapshots
       </button>
     </div>
 
@@ -610,6 +642,118 @@
               {/each}
             </tbody>
           </table>
+        {/if}
+      </div>
+    {:else if activeTab === 'snapshots'}
+      <div class="p-3 space-y-3 text-xs">
+        <div class="flex items-center justify-between gap-2">
+          <span class="text-zinc-400">
+            Capture lightweight directory snapshots and compare against your current scan to see
+            what grew.
+          </span>
+          <button
+            onclick={onSaveSnapshot}
+            disabled={snapshotsLoading}
+            class="inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-lg bg-teal-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-teal-500 disabled:opacity-50"
+          >
+            <Camera class="h-3.5 w-3.5" />
+            Save Snapshot
+          </button>
+        </div>
+
+        {#if snapshotsLoading}
+          <div class="py-6 text-center text-zinc-400">Loading snapshots...</div>
+        {:else if snapshots.length === 0}
+          <div class="py-6 text-center text-zinc-500">
+            No snapshots saved for this folder yet. Click <strong>Save Snapshot</strong> to create a baseline.
+          </div>
+        {:else}
+          <div class="grid grid-cols-1 gap-3 md:grid-cols-2">
+            <div class="space-y-1.5">
+              <div class="text-[11px] font-semibold tracking-wider text-zinc-400 uppercase">
+                Saved Snapshots ({snapshots.length})
+              </div>
+              {#each snapshots as snap (snap.id)}
+                <div
+                  class="flex items-center justify-between gap-2 rounded-lg border border-zinc-800/80 bg-zinc-900/50 px-3 py-2"
+                >
+                  <div class="min-w-0">
+                    <div class="truncate font-mono text-[11px] text-zinc-200">
+                      {snap.label || snap.id}
+                    </div>
+                    <div class="text-[10px] text-zinc-500">
+                      {formatBytes(snap.total_disk_bytes)} &middot; {formatCount(snap.total_files)}
+                      files &middot; {formatDate(Math.floor(snap.created_at_epoch_ms / 1000))}
+                    </div>
+                  </div>
+                  <button
+                    onclick={() => onDiffSnapshot(snap.id)}
+                    class="cursor-pointer shrink-0 rounded-md border border-teal-500/30 bg-teal-500/10 px-2.5 py-1 text-[11px] font-medium text-teal-300 hover:bg-teal-500/20"
+                  >
+                    Compare
+                  </button>
+                </div>
+              {/each}
+            </div>
+
+            <div class="space-y-1.5">
+              <div class="text-[11px] font-semibold tracking-wider text-zinc-400 uppercase">
+                Growth Diff vs Current Scan
+              </div>
+              {#if !snapshotDiff}
+                <div class="rounded-lg border border-zinc-800/80 bg-zinc-900/30 p-4 text-zinc-500">
+                  Select <strong>Compare</strong> on any saved snapshot to inspect grown and shrunk folders.
+                </div>
+              {:else}
+                <div class="rounded-lg border border-zinc-800/80 bg-zinc-900/50 p-3 space-y-2">
+                  <div class="flex items-center justify-between text-[11px]">
+                    <span class="text-zinc-400">Net Disk Delta</span>
+                    <span
+                      class="font-mono font-semibold {snapshotDiff.delta_disk_bytes >= 0
+                        ? 'text-rose-400'
+                        : 'text-emerald-400'}"
+                    >
+                      {snapshotDiff.delta_disk_bytes >= 0 ? '+' : '-'}{formatBytes(
+                        Math.abs(snapshotDiff.delta_disk_bytes),
+                      )}
+                    </span>
+                  </div>
+
+                  {#if snapshotDiff.top_grown.length > 0}
+                    <div class="space-y-1">
+                      <div class="text-[10px] font-semibold text-rose-400 uppercase">Grown</div>
+                      {#each snapshotDiff.top_grown.slice(0, 6) as d (d.rel_path)}
+                        <div class="flex items-center justify-between gap-2 font-mono text-[11px]">
+                          <span class="truncate text-zinc-300">{d.rel_path}</span>
+                          <span class="shrink-0 text-rose-400">
+                            +{formatBytes(Math.abs(d.delta_disk_bytes))}
+                          </span>
+                        </div>
+                      {/each}
+                    </div>
+                  {/if}
+
+                  {#if snapshotDiff.top_shrunk.length > 0}
+                    <div class="space-y-1">
+                      <div class="text-[10px] font-semibold text-emerald-400 uppercase">Shrunk</div>
+                      {#each snapshotDiff.top_shrunk.slice(0, 6) as d (d.rel_path)}
+                        <div class="flex items-center justify-between gap-2 font-mono text-[11px]">
+                          <span class="truncate text-zinc-300">{d.rel_path}</span>
+                          <span class="shrink-0 text-emerald-400">
+                            -{formatBytes(Math.abs(d.delta_disk_bytes))}
+                          </span>
+                        </div>
+                      {/each}
+                    </div>
+                  {/if}
+
+                  {#if snapshotDiff.top_grown.length === 0 && snapshotDiff.top_shrunk.length === 0}
+                    <div class="text-zinc-500">No directory size changes detected.</div>
+                  {/if}
+                </div>
+              {/if}
+            </div>
+          </div>
         {/if}
       </div>
     {/if}

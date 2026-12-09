@@ -4,12 +4,15 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
 use clap::{Parser, Subcommand, ValueEnum};
+use fossil_core::archive;
 use fossil_core::arena::SizeMetric;
 use fossil_core::classify::FileCategory;
 use fossil_core::cleanup;
 use fossil_core::grouping::{self, GroupBy, NodeItem, SortField};
 use fossil_core::ops;
 use fossil_core::scanner::{self, ScanOptions};
+use fossil_core::snapshot;
+use fossil_core::treemap;
 use fossil_core::volumes;
 use mimalloc::MiMalloc;
 use serde_json::json;
@@ -81,6 +84,9 @@ enum Commands {
         same_fs: bool,
         #[arg(long)]
         skip_hidden: bool,
+        /// Optional path to export a visual SVG treemap (e.g. ./storage.svg)
+        #[arg(long)]
+        export_svg: Option<PathBuf>,
     },
     /// Multi-core search for files matching a filename or path query
     Search {
@@ -149,6 +155,33 @@ enum Commands {
         #[arg(long)]
         json: bool,
     },
+    /// Save or list lightweight storage snapshots for tracking disk growth over time
+    Snapshot {
+        #[command(subcommand)]
+        action: SnapshotAction,
+    },
+    /// Compare a saved snapshot against another snapshot or a live directory scan
+    Diff {
+        /// Baseline snapshot ID
+        from_id: String,
+        /// Newer snapshot ID or directory path to live-scan
+        target: String,
+        #[arg(long, default_value_t = 25)]
+        limit: usize,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Compress a file or folder into .tar.gz with optional safe Trash of the original
+    Archive {
+        path: PathBuf,
+        #[arg(long)]
+        output: Option<PathBuf>,
+        /// Move original to OS Trash after verifying archive succeeded
+        #[arg(long)]
+        trash_original: bool,
+        #[arg(long)]
+        json: bool,
+    },
     /// List mounted volumes and quick targets
     Volumes {
         #[arg(long)]
@@ -189,6 +222,29 @@ pub struct McpArgs {
     /// Bearer authentication token for HTTP transport (auto-generated if omitted)
     #[arg(long)]
     pub token: Option<String>,
+}
+
+#[derive(Subcommand, Clone, Debug)]
+pub enum SnapshotAction {
+    /// Save a lightweight directory-size snapshot
+    Save {
+        path: PathBuf,
+        #[arg(long)]
+        label: Option<String>,
+        #[arg(long, default_value_t = 4)]
+        max_depth: usize,
+        #[arg(long, default_value_t = 1_048_576)]
+        min_bytes: u64,
+        #[arg(long)]
+        json: bool,
+    },
+    /// List saved snapshots
+    List {
+        #[arg(long)]
+        root: Option<String>,
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 #[derive(Subcommand, Clone, Debug)]
@@ -243,10 +299,19 @@ fn run(cli: Cli) -> Result<(), String> {
             threads,
             same_fs,
             skip_hidden,
+            export_svg,
         } => {
             let m: SizeMetric = metric.into();
             let g: GroupBy = group.into();
             let arena = scan_path(path, same_fs, skip_hidden, threads)?;
+            if let Some(svg_path) = export_svg {
+                let svg = treemap::render_treemap_svg(&arena, 0, 1200.0, 720.0, m, 3);
+                std::fs::write(&svg_path, svg)
+                    .map_err(|e| format!("Failed writing SVG {}: {e}", svg_path.display()))?;
+                if !as_json {
+                    println!("Exported SVG treemap to {}", svg_path.display());
+                }
+            }
             let (_, top_items) = grouping::get_children(
                 &arena,
                 0,
@@ -496,6 +561,148 @@ fn run(cli: Cli) -> Result<(), String> {
                     );
                     println!("              Hint: {}", c.cleanup_hint);
                 }
+            }
+            Ok(())
+        }
+        Commands::Snapshot { action } => match action {
+            SnapshotAction::Save {
+                path,
+                label,
+                max_depth,
+                min_bytes,
+                json: as_json,
+            } => {
+                let arena = scan_path(path, true, false, None)?;
+                let snap = snapshot::build_snapshot(&arena, 0, label, max_depth, min_bytes);
+                let dir = snapshot::default_snapshots_dir();
+                let saved = snapshot::save_snapshot_to_dir(&dir, &snap)?;
+                if as_json {
+                    println!(
+                        "{}",
+                        serde_json::to_string_pretty(&json!({
+                            "id": snap.id,
+                            "label": snap.label,
+                            "root_path": snap.root_path,
+                            "total_disk_bytes": snap.total_disk_bytes,
+                            "entries_count": snap.entries.len(),
+                            "snapshot_file": saved.to_string_lossy()
+                        }))
+                        .map_err(|e| e.to_string())?
+                    );
+                } else {
+                    println!(
+                        "Saved snapshot {} for {} ({}, {} dirs)\nFile: {}",
+                        snap.id,
+                        snap.root_path,
+                        format_bytes(snap.total_disk_bytes),
+                        snap.entries.len(),
+                        saved.display()
+                    );
+                }
+                Ok(())
+            }
+            SnapshotAction::List {
+                root,
+                json: as_json,
+            } => {
+                let dir = snapshot::default_snapshots_dir();
+                let snaps = snapshot::list_snapshots_in_dir(&dir, root.as_deref())?;
+                if as_json {
+                    println!(
+                        "{}",
+                        serde_json::to_string_pretty(&snaps).map_err(|e| e.to_string())?
+                    );
+                } else if snaps.is_empty() {
+                    println!("No snapshots saved yet. Run `fossil snapshot save <path>` first.");
+                } else {
+                    println!("Saved Snapshots ({}):", snaps.len());
+                    for s in &snaps {
+                        let lbl = s.label.as_deref().unwrap_or("-");
+                        println!(
+                            "  {:<28} {:>10}  [{lbl}] {}",
+                            s.id,
+                            format_bytes(s.total_disk_bytes),
+                            s.root_path
+                        );
+                    }
+                }
+                Ok(())
+            }
+        },
+        Commands::Diff {
+            from_id,
+            target,
+            limit,
+            json: as_json,
+        } => {
+            let dir = snapshot::default_snapshots_dir();
+            let old = snapshot::load_snapshot_from_dir(&dir, &from_id)?;
+            let new = if let Ok(loaded) = snapshot::load_snapshot_from_dir(&dir, &target) {
+                loaded
+            } else {
+                let arena = scan_path(PathBuf::from(&target), true, false, None)?;
+                snapshot::build_snapshot(&arena, 0, Some("live".to_owned()), old.max_depth, 0)
+            };
+            let diff = snapshot::diff_snapshots(&old, &new, limit);
+            if as_json {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&diff).map_err(|e| e.to_string())?
+                );
+            } else {
+                let sign = if diff.delta_disk_bytes >= 0 { "+" } else { "-" };
+                println!(
+                    "Diff {} -> {}: {}{} disk",
+                    diff.from_id,
+                    diff.to_id,
+                    sign,
+                    format_bytes(diff.delta_disk_bytes.unsigned_abs())
+                );
+                if !diff.top_grown.is_empty() {
+                    println!("\nTop Grown:");
+                    for d in &diff.top_grown {
+                        println!(
+                            "  +{:>9}  {}",
+                            format_bytes(d.delta_disk_bytes.unsigned_abs()),
+                            d.rel_path
+                        );
+                    }
+                }
+                if !diff.top_shrunk.is_empty() {
+                    println!("\nTop Shrunk:");
+                    for d in &diff.top_shrunk {
+                        println!(
+                            "  -{:>9}  {}",
+                            format_bytes(d.delta_disk_bytes.unsigned_abs()),
+                            d.rel_path
+                        );
+                    }
+                }
+            }
+            Ok(())
+        }
+        Commands::Archive {
+            path,
+            output,
+            trash_original,
+            json: as_json,
+        } => {
+            let res = archive::archive_path(&path, output.as_deref(), trash_original)?;
+            if as_json {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&res).map_err(|e| e.to_string())?
+                );
+            } else {
+                println!(
+                    "Archived {} -> {} ({} -> {}, {:.1}%, trashed_original={})",
+                    res.source_path,
+                    res.archive_path,
+                    format_bytes(res.original_bytes),
+                    format_bytes(res.archived_bytes),
+                    res.compression_ratio * 100.0,
+                    res.trashed_original
+                );
             }
             Ok(())
         }

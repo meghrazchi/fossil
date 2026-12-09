@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { ExternalLink, Copy, Trash2, AlertTriangle, ZoomIn } from '@lucide/svelte';
+  import { ExternalLink, Copy, Trash2, AlertTriangle, ZoomIn, Archive } from '@lucide/svelte';
   import type { NodeItem } from '../lib/types';
 
   interface Props {
@@ -10,6 +10,7 @@
     onZoom: (nodeId: number) => void;
     onReveal: (nodeId: number) => void;
     onCopyPath: (path: string) => void;
+    onArchive?: (nodeId: number) => void;
     onTrash: (nodeId: number) => void;
     onRequestPermanentDelete: (node: NodeItem) => void;
   }
@@ -22,6 +23,7 @@
     onZoom,
     onReveal,
     onCopyPath,
+    onArchive,
     onTrash,
     onRequestPermanentDelete,
   }: Props = $props();
@@ -82,6 +84,19 @@
   </button>
 
   <div class="my-1 border-t border-zinc-800"></div>
+
+  {#if onArchive}
+    <button
+      onclick={() => {
+        onArchive(node.id);
+        onClose();
+      }}
+      class="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-cyan-300 hover:bg-cyan-500/15"
+    >
+      <Archive class="h-3.5 w-3.5" />
+      Archive to .tar.gz
+    </button>
+  {/if}
 
   <button
     onclick={() => {

@@ -1,9 +1,11 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import { save } from '@tauri-apps/plugin-dialog';
   import {
     ArrowLeft,
     ArrowUp,
     ChevronRight,
+    Download,
     Home,
     RefreshCw,
     Search,
@@ -23,8 +25,11 @@
   import McpModal from './components/McpModal.svelte';
   import { formatBytes, formatCount, formatDuration } from './lib/format';
   import {
+    archiveNode,
     cancelScan,
     deleteNodesPermanently,
+    diffSnapshotWithCurrent,
+    exportTreemapSvg,
     findDuplicateFiles,
     getBloatDirs,
     getBreadcrumbs,
@@ -36,7 +41,9 @@
     getScanWarnings,
     getTreemapLayout,
     getVolumes,
+    listSnapshots,
     revealInFileManager,
+    saveSnapshot,
     startScan,
     trashNodes,
   } from './lib/ipc';
@@ -52,6 +59,8 @@
     ScanSummary,
     ScanWarning,
     SizeMetric,
+    SnapshotDiff,
+    SnapshotSummary,
     TreemapRect,
     VolumeInfo,
   } from './lib/types';
@@ -82,6 +91,69 @@
   let duplicatesLoading = $state(false);
   let devCachesReport = $state<DevCachesReport | null>(null);
   let devCachesLoading = $state(false);
+  let snapshots = $state<SnapshotSummary[]>([]);
+  let snapshotDiff = $state<SnapshotDiff | null>(null);
+  let snapshotsLoading = $state(false);
+
+  async function loadSnapshotsForRoot() {
+    snapshotsLoading = true;
+    try {
+      snapshots = await listSnapshots(scanSummary?.root_path);
+    } catch (err) {
+      showToast(`Snapshot load error: ${String(err)}`);
+    } finally {
+      snapshotsLoading = false;
+    }
+  }
+
+  async function handleSaveSnapshot() {
+    if (!scanSummary) return;
+    snapshotsLoading = true;
+    try {
+      const snap = await saveSnapshot();
+      showToast(`Saved snapshot ${snap.id}`);
+      await loadSnapshotsForRoot();
+    } catch (err) {
+      showToast(`Snapshot error: ${String(err)}`);
+    } finally {
+      snapshotsLoading = false;
+    }
+  }
+
+  async function handleDiffSnapshot(id: string) {
+    try {
+      snapshotDiff = await diffSnapshotWithCurrent(id);
+    } catch (err) {
+      showToast(`Diff error: ${String(err)}`);
+    }
+  }
+
+  async function handleArchiveNode(nodeId: number) {
+    try {
+      showToast('Archiving to .tar.gz...');
+      const res = await archiveNode(nodeId, false);
+      showToast(`Archived: ${res.archive_path} (${formatBytes(res.archived_bytes)})`);
+    } catch (err) {
+      showToast(`Archive failed: ${String(err)}`);
+    }
+  }
+
+  async function handleExportSvg() {
+    if (!scanSummary) return;
+    try {
+      const dest = await save({
+        title: 'Export Treemap as SVG',
+        defaultPath: `${scanSummary.root_name || 'fossil'}-treemap.svg`,
+        filters: [{ name: 'SVG Image', extensions: ['svg'] }],
+      });
+      if (dest) {
+        await exportTreemapSvg(currentRootId, metric, dest);
+        showToast(`Exported SVG to ${dest}`);
+      }
+    } catch (err) {
+      showToast(`SVG export failed: ${String(err)}`);
+    }
+  }
 
   async function handleTabChange(tab: InspectorTab) {
     activeTab = tab;
@@ -103,6 +175,8 @@
       } finally {
         devCachesLoading = false;
       }
+    } else if (tab === 'snapshots' && scanSummary) {
+      await loadSnapshotsForRoot();
     }
   }
 
@@ -480,6 +554,14 @@
         </button>
 
         <button
+          title="Export Treemap as SVG"
+          onclick={handleExportSvg}
+          class="cursor-pointer rounded-lg border border-zinc-800 bg-zinc-900 px-2 py-1 text-[11px] font-medium text-zinc-400 transition hover:text-zinc-200"
+        >
+          <Download class="h-3.5 w-3.5" />
+        </button>
+
+        <button
           title="Connect AI Assistants (MCP)"
           onclick={() => (isMcpModalOpen = true)}
           class="cursor-pointer inline-flex items-center gap-1.5 rounded-lg border border-purple-500/30 bg-purple-500/10 px-2.5 py-1 text-[11px] font-medium text-purple-300 hover:bg-purple-500/20 transition"
@@ -603,8 +685,13 @@
             {duplicatesLoading}
             {devCachesReport}
             {devCachesLoading}
+            {snapshots}
+            {snapshotDiff}
+            {snapshotsLoading}
             {activeExtFilter}
             onTabChange={handleTabChange}
+            onSaveSnapshot={handleSaveSnapshot}
+            onDiffSnapshot={handleDiffSnapshot}
             onSelectCategory={(cat) => (activeCategory = cat)}
             onSelectExtension={(ext) => (activeExtFilter = ext)}
             onZoom={zoomTo}
@@ -652,6 +739,7 @@
       onClose={() => (contextMenu = null)}
       onZoom={zoomTo}
       onReveal={handleReveal}
+      onArchive={handleArchiveNode}
       onCopyPath={async (path) => {
         await navigator.clipboard.writeText(path);
         showToast('Copied path to clipboard');
