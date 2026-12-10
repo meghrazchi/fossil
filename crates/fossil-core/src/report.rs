@@ -389,7 +389,7 @@ mod tests {
         let nm = dir.path().join("node_modules");
         fs::create_dir_all(&nm).unwrap();
         fs::write(nm.join("bundle.js"), vec![b'a'; 8192]).unwrap();
-        fs::write(dir.path().join("clip_<test>.mp4"), vec![b'b'; 4096]).unwrap();
+        fs::write(dir.path().join("clip & 'test'.mp4"), vec![b'b'; 4096]).unwrap();
 
         let cancel = Arc::new(AtomicBool::new(false));
         let arena = scan_directory(
@@ -407,8 +407,12 @@ mod tests {
         let html = render_html_report(&arena, 0, SizeMetric::Logical);
         assert!(html.contains("<!DOCTYPE html>"));
         assert!(html.contains("<svg "));
-        // Verify XSS / HTML escaping
-        assert!(html.contains("clip_&lt;test&gt;.mp4"));
-        assert!(!html.contains("clip_<test>.mp4"));
+        // Verify XSS / HTML escaping on cross-platform filenames and full entity set
+        assert!(html.contains("clip &amp; &#39;test&#39;.mp4"));
+        assert!(!html.contains("clip & 'test'.mp4"));
+        assert_eq!(
+            html_escape("clip_<test>\"&'.mp4"),
+            "clip_&lt;test&gt;&quot;&amp;&#39;.mp4"
+        );
     }
 }
