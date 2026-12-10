@@ -85,7 +85,7 @@ mod tests {
         let tools_resp: Value =
             serde_json::from_str(&server.handle_line(&tools_req.to_string()).unwrap()).unwrap();
         let tools = tools_resp["result"]["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 27);
+        assert_eq!(tools.len(), 29);
         assert!(tools.iter().any(|t| t["name"] == "list_children"));
         assert!(tools.iter().any(|t| t["name"] == "get_cache_status"));
         assert!(tools.iter().any(|t| t["name"] == "get_directory_tree"));
@@ -105,6 +105,12 @@ mod tests {
         assert!(tools.iter().any(|t| t["name"] == "find_largest_dirs"));
         assert!(tools.iter().any(|t| t["name"] == "find_empty_dirs"));
         assert!(tools.iter().any(|t| t["name"] == "find_broken_symlinks"));
+        assert!(
+            tools
+                .iter()
+                .any(|t| t["name"] == "get_storage_health_score")
+        );
+        assert!(tools.iter().any(|t| t["name"] == "export_html_report"));
 
         // Resources list & read
         let res_req = json!({ "jsonrpc": "2.0", "id": 11, "method": "resources/list" });

@@ -11,6 +11,7 @@ use fossil_core::grouping::{self, GroupBy, SortField};
 use fossil_core::hygiene;
 use fossil_core::ops;
 use fossil_core::planner::{self, CleanupPlanOptions};
+use fossil_core::report;
 use fossil_core::scanner::{self, ScanOptions};
 use fossil_core::snapshot;
 use fossil_core::treemap;
@@ -259,6 +260,8 @@ impl McpServer {
             "find_largest_dirs" => self.tool_find_largest_dirs(args),
             "find_empty_dirs" => self.tool_find_empty_dirs(args),
             "find_broken_symlinks" => self.tool_find_broken_symlinks(args),
+            "get_storage_health_score" => self.tool_get_storage_health_score(args),
+            "export_html_report" => self.tool_export_html_report(args),
             "trash_paths" => self.tool_trash_paths(args),
             "reveal_in_file_manager" => self.tool_reveal(args),
             _ => Err(format!("Unknown tool: {name}")),
@@ -1483,6 +1486,64 @@ impl McpServer {
         let payload = json!({
             "total": links.len(),
             "links": links
+        });
+        Ok((summary_text, payload))
+    }
+
+    fn tool_get_storage_health_score(&self, args: &Value) -> Result<(String, Value), String> {
+        let path = args.get("path").and_then(Value::as_str);
+        let metric = parse_metric(args.get("metric").and_then(Value::as_str))?;
+
+        let root_id = self.resolve_arena_root(path)?;
+        let guard = self.arena.read();
+        let arena = guard.as_ref().ok_or("No scanned directory in cache")?;
+
+        let health = report::compute_storage_health(arena, root_id, metric);
+        let summary_text = format!(
+            "Storage Health Score for '{}': {}/100 (Grade {}) — {} bloat ({:.1}%)",
+            health.root_path,
+            health.score,
+            health.grade,
+            format_bytes(health.bloat_bytes),
+            health.bloat_percent
+        );
+        let payload = serde_json::to_value(&health).map_err(|e| e.to_string())?;
+        Ok((summary_text, payload))
+    }
+
+    fn tool_export_html_report(&self, args: &Value) -> Result<(String, Value), String> {
+        self.policy.check_write_allowed()?;
+
+        let out_str = args
+            .get("output_path")
+            .and_then(Value::as_str)
+            .ok_or("Missing required argument: 'output_path'")?;
+        let out_path = self.policy.check_path_allowed(Path::new(out_str))?;
+        let path = args.get("path").and_then(Value::as_str);
+        let metric = parse_metric(args.get("metric").and_then(Value::as_str))?;
+
+        let root_id = self.resolve_arena_root(path)?;
+        let guard = self.arena.read();
+        let arena = guard.as_ref().ok_or("No scanned directory in cache")?;
+
+        let html = report::render_html_report(arena, root_id, metric);
+        if let Some(parent) = out_path.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            std::fs::create_dir_all(parent)
+                .map_err(|e| format!("Failed creating output directory: {e}"))?;
+        }
+        std::fs::write(&out_path, &html)
+            .map_err(|e| format!("Failed writing HTML report {}: {e}", out_path.display()))?;
+
+        let summary_text = format!(
+            "Exported standalone HTML storage report ({}) to '{}'",
+            format_bytes(html.len() as u64),
+            out_path.display()
+        );
+        let payload = json!({
+            "output_path": out_path.to_string_lossy(),
+            "report_bytes": html.len()
         });
         Ok((summary_text, payload))
     }

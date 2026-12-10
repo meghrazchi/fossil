@@ -10,6 +10,7 @@ use fossil_core::grouping::{self, GroupBy, GroupEntry, NodeItem, SortField};
 use fossil_core::hygiene::{self, BrokenSymlinkEntry, EmptyDirEntry, HeavyDirEntry};
 use fossil_core::ops;
 use fossil_core::planner::{self, CleanupPlan, CleanupPlanOptions};
+use fossil_core::report::{self, StorageHealthScore};
 use fossil_core::scanner::{self, ScanOptions, ScanProgress};
 use fossil_core::snapshot::{self, SnapshotDiff, SnapshotSummary};
 use fossil_core::treemap;
@@ -770,4 +771,30 @@ pub async fn find_broken_symlinks(
     })
     .await
     .map_err(|e| format!("Broken symlink scan failed: {e}"))?
+}
+
+#[tauri::command]
+pub fn get_storage_health_score(
+    root_id: NodeId,
+    metric: SizeMetric,
+    state: State<'_, AppState>,
+) -> Result<StorageHealthScore, String> {
+    let guard = state.arena.read();
+    let arena = guard.as_ref().ok_or("No active scan")?;
+    Ok(report::compute_storage_health(arena, root_id, metric))
+}
+
+#[tauri::command]
+pub fn export_html_report(
+    root_id: NodeId,
+    metric: SizeMetric,
+    output_path: String,
+    state: State<'_, AppState>,
+) -> Result<String, String> {
+    let guard = state.arena.read();
+    let arena = guard.as_ref().ok_or("No active scan")?;
+    let html = report::render_html_report(arena, root_id, metric);
+    std::fs::write(&output_path, html)
+        .map_err(|e| format!("Failed writing HTML report to {output_path}: {e}"))?;
+    Ok(output_path)
 }

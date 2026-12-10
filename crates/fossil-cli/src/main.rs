@@ -12,6 +12,7 @@ use fossil_core::grouping::{self, GroupBy, NodeItem, SortField};
 use fossil_core::hygiene;
 use fossil_core::ops;
 use fossil_core::planner::{self, CleanupPlanOptions};
+use fossil_core::report;
 use fossil_core::scanner::{self, ScanOptions};
 use fossil_core::snapshot;
 use fossil_core::treemap;
@@ -211,6 +212,22 @@ enum Commands {
         metric: CliMetric,
         #[arg(long)]
         json: bool,
+    },
+    /// Compute a 0–100 Storage Health Score and grade (A–F) for a directory
+    Health {
+        path: PathBuf,
+        #[arg(long, value_enum, default_value_t = CliMetric::Disk)]
+        metric: CliMetric,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Generate a self-contained offline HTML storage audit report (with embedded SVG treemap)
+    Report {
+        path: PathBuf,
+        #[arg(short, long, default_value = "fossil-report.html")]
+        output: PathBuf,
+        #[arg(long, value_enum, default_value_t = CliMetric::Disk)]
+        metric: CliMetric,
     },
     /// List mounted volumes and quick targets
     Volumes {
@@ -814,6 +831,47 @@ fn run(cli: Cli) -> Result<(), String> {
                     );
                 }
             }
+            Ok(())
+        }
+        Commands::Health {
+            path,
+            metric,
+            json: as_json,
+        } => {
+            let m: SizeMetric = metric.into();
+            let arena = scan_path(path, true, false, None)?;
+            let health = report::compute_storage_health(&arena, 0, m);
+            if as_json {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&health).map_err(|e| e.to_string())?
+                );
+            } else {
+                println!(
+                    "Storage Health: {}/100 (Grade {}) — {}",
+                    health.score, health.grade, health.root_path
+                );
+                for h in &health.highlights {
+                    println!("  • {h}");
+                }
+            }
+            Ok(())
+        }
+        Commands::Report {
+            path,
+            output,
+            metric,
+        } => {
+            let m: SizeMetric = metric.into();
+            let arena = scan_path(path, true, false, None)?;
+            let html = report::render_html_report(&arena, 0, m);
+            std::fs::write(&output, &html)
+                .map_err(|e| format!("Failed writing report {}: {e}", output.display()))?;
+            println!(
+                "Exported HTML storage report ({}) to {}",
+                format_bytes(html.len() as u64),
+                output.display()
+            );
             Ok(())
         }
         Commands::Volumes { json: as_json } => {

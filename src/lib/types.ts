@@ -182,6 +182,20 @@ export interface CleanupPlan {
   items: CleanupRecommendation[];
 }
 
+export interface StorageHealthScore {
+  score: number;
+  grade: string;
+  root_path: string;
+  total_disk_bytes: number;
+  total_files: number;
+  bloat_bytes: number;
+  bloat_percent: number;
+  empty_dirs_count: number;
+  warnings_count: number;
+  volume_free_percent?: number;
+  highlights: string[];
+}
+
 export interface NodeItem {
   id: number;
   parent: number;

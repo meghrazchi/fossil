@@ -307,3 +307,25 @@ export async function generateCleanupPlan(
     staleProjectDays,
   });
 }
+
+export async function getStorageHealthScore(
+  rootId: number,
+  metric: SizeMetric,
+): Promise<import('./types').StorageHealthScore> {
+  return invoke<import('./types').StorageHealthScore>('get_storage_health_score', {
+    rootId,
+    metric,
+  });
+}
+
+export async function exportHtmlReport(
+  rootId: number,
+  metric: SizeMetric,
+  outputPath: string,
+): Promise<string> {
+  return invoke<string>('export_html_report', {
+    rootId,
+    metric,
+    outputPath,
+  });
+}

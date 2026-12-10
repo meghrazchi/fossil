@@ -59,6 +59,30 @@ fn matches_exclude(name: &str, path_str: &str, patterns: &[String]) -> bool {
     false
 }
 
+/// Loads ignore patterns from `<root_path>/.fossilignore` and `~/.fossilignore`,
+/// skipping blank lines and `#` comments.
+fn load_fossilignore_patterns(root_path: &Path) -> Vec<String> {
+    let mut patterns = Vec::new();
+    let mut files = vec![root_path.join(".fossilignore")];
+    if let Ok(home) = std::env::var("HOME").or_else(|_| std::env::var("USERPROFILE")) {
+        let global = PathBuf::from(home).join(".fossilignore");
+        if global != files[0] {
+            files.push(global);
+        }
+    }
+    for file in files {
+        if let Ok(raw) = std::fs::read_to_string(&file) {
+            for line in raw.lines() {
+                let trimmed = line.trim();
+                if !trimmed.is_empty() && !trimmed.starts_with('#') {
+                    patterns.push(trimmed.trim_end_matches(['/', '\\']).to_owned());
+                }
+            }
+        }
+    }
+    patterns
+}
+
 /// Selects `RayonNewPool(num_threads)` (which falls back internally to Rayon's default pool if
 /// OS thread creation fails) or `RayonDefaultPool` when `num_threads == 0`.
 #[inline]
@@ -217,7 +241,9 @@ where
     let same_fs = options.same_filesystem;
     let cancel_clone = Arc::clone(cancel);
     let skip_mounts_clone = Arc::clone(&extra_skip_mounts);
-    let excludes_clone: Arc<Vec<String>> = Arc::new(options.exclude_patterns.clone());
+    let mut merged_excludes = options.exclude_patterns.clone();
+    merged_excludes.extend(load_fossilignore_patterns(&root_path));
+    let excludes_clone: Arc<Vec<String>> = Arc::new(merged_excludes);
 
     let walker = WalkDir::new(&root_path)
         .skip_hidden(options.skip_hidden)
@@ -496,5 +522,21 @@ mod tests {
         let arena = scan_directory(dir.path().to_path_buf(), &opts, &cancel, |_| {}).unwrap();
         assert_eq!(arena.nodes[0].file_count, 1);
         assert_eq!(arena.nodes[0].logical_size, 1024);
+
+        // Also verify automatic `.fossilignore` loading
+        fs::write(
+            dir.path().join(".fossilignore"),
+            "# comment line\n\nignored_dir/\n",
+        )
+        .unwrap();
+        let arena_ignore = scan_directory(
+            dir.path().to_path_buf(),
+            &ScanOptions::default(),
+            &cancel,
+            |_| {},
+        )
+        .unwrap();
+        // Counts `keep/a.bin` + `.fossilignore`, excluding `ignored_dir/b.bin`
+        assert_eq!(arena_ignore.nodes[0].file_count, 2);
     }
 }

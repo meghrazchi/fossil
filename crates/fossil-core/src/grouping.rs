@@ -96,6 +96,16 @@ fn matches_name_or_path(
     if query_lower.is_empty() {
         return true;
     }
+    let has_wildcard = query_lower.contains('*') || query_lower.contains('?');
+    if has_wildcard {
+        if !query_has_sep {
+            return wildcard_match_ignore_case(arena.node_name(id), query_lower);
+        }
+        let full = arena.full_path(id);
+        let full_str = full.to_string_lossy().replace('\\', "/");
+        let norm_q = query_lower.replace('\\', "/");
+        return wildcard_match_ignore_case(&full_str, &norm_q);
+    }
     if !query_has_sep {
         if contains_ignore_case(arena.node_name(id), query_lower) {
             return true;
@@ -119,6 +129,35 @@ fn matches_name_or_path(
     } else {
         contains_ignore_case(&full_str, query_lower)
     }
+}
+
+/// Fast, zero-dependency, case-insensitive wildcard matcher supporting `*` and `?`.
+fn wildcard_match_ignore_case(text: &str, pattern_lower: &str) -> bool {
+    let t: Vec<char> = text.chars().flat_map(char::to_lowercase).collect();
+    let p: Vec<char> = pattern_lower.chars().collect();
+    let (mut ti, mut pi) = (0usize, 0usize);
+    let (mut star_idx, mut match_idx) = (None, 0usize);
+
+    while ti < t.len() {
+        if pi < p.len() && (p[pi] == '?' || p[pi] == t[ti]) {
+            ti += 1;
+            pi += 1;
+        } else if pi < p.len() && p[pi] == '*' {
+            star_idx = Some(pi);
+            match_idx = ti;
+            pi += 1;
+        } else if let Some(s_idx) = star_idx {
+            pi = s_idx + 1;
+            match_idx += 1;
+            ti = match_idx;
+        } else {
+            return false;
+        }
+    }
+    while pi < p.len() && p[pi] == '*' {
+        pi += 1;
+    }
+    pi == p.len()
 }
 
 #[inline]

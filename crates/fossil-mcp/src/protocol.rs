@@ -515,6 +515,40 @@ pub fn tool_definitions() -> Value {
             }
         },
         {
+            "name": "get_storage_health_score",
+            "description": "Compute a 0–100 storage health score and grade (A–F) factoring in bloat ratio, old large files, volume free space pressure, empty directories, and scan warnings.",
+            "annotations": {
+                "readOnlyHint": true,
+                "destructiveHint": false,
+                "openWorldHint": false
+            },
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "path": { "type": "string", "description": "Optional directory path (uses cached scan if omitted)" },
+                    "metric": { "type": "string", "enum": ["disk", "logical"] }
+                }
+            }
+        },
+        {
+            "name": "export_html_report",
+            "description": "Generate and write a self-contained, offline dark-mode HTML storage audit report (with KPI cards, health score, embedded SVG treemap, category chart, largest files, and bloat dirs) to disk.",
+            "annotations": {
+                "readOnlyHint": false,
+                "destructiveHint": false,
+                "openWorldHint": false
+            },
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "output_path": { "type": "string", "description": "Destination .html file path to write" },
+                    "path": { "type": "string", "description": "Optional directory path (uses cached scan if omitted)" },
+                    "metric": { "type": "string", "enum": ["disk", "logical"] }
+                },
+                "required": ["output_path"]
+            }
+        },
+        {
             "name": "trash_paths",
             "description": "Safely move files or directories to the OS Trash / Recycle Bin (protected paths blocked) with optional dry-run preview and incremental cache update.",
             "annotations": {

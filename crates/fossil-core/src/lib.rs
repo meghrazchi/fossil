@@ -6,6 +6,7 @@ pub mod grouping;
 pub mod hygiene;
 pub mod ops;
 pub mod planner;
+pub mod report;
 pub mod scanner;
 pub mod snapshot;
 pub mod treemap;

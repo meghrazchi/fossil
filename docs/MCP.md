@@ -169,35 +169,37 @@ fossil mcp uninstall <client>
 
 All Fossil MCP tools provide **Tool Annotations** (`readOnlyHint`, `destructiveHint`, `openWorldHint`) for safe execution and client confirmation prompts:
 
-| Tool                          | Annotations             | Description                                                                                                   |
-| :---------------------------- | :---------------------- | :------------------------------------------------------------------------------------------------------------ |
-| **`scan_directory`**          | `readOnlyHint: true`    | Scans a directory across all CPU cores and caches the arena in memory for instant queries.                    |
-| **`list_children`**           | `readOnlyHint: true`    | Lists child entries of a folder directly from memory with sorting and pagination, with no rescan.             |
-| **`search_files`**            | `readOnlyHint: true`    | Case-insensitive multi-core search by name, path, extension, category, or file size.                          |
-| **`get_largest_files`**       | `readOnlyHint: true`    | Returns the largest files sorted descending, with category and minimum age filters.                           |
-| **`get_group_summary`**       | `readOnlyHint: true`    | Groups storage by `category`, `extension`, `size_tier`, or `age`.                                             |
-| **`get_bloat_dirs`**          | `readOnlyHint: true`    | Finds regeneratable build/cache directories (`node_modules`, `target`, `.venv`, `DerivedData`).               |
-| **`list_volumes`**            | `readOnlyHint: true`    | Lists mounted disks, filesystems, and common user target folders with usage stats.                            |
-| **`get_cache_status`**        | `readOnlyHint: true`    | Returns cached root path, total files/nodes, scan duration, and memory metrics.                               |
-| **`get_directory_tree`**      | `readOnlyHint: true`    | Returns a depth-limited, size-pruned tree of the heaviest branches in a single call.                          |
-| **`get_path_details`**        | `readOnlyHint: true`    | Inspects detailed metadata for a path (disk vs. logical size, category, bloat reason, flags, breadcrumbs).    |
-| **`get_scan_warnings`**       | `readOnlyHint: true`    | Lists permission-denied or skipped paths from the last scan so you know if totals may be incomplete.          |
-| **`clear_cache`**             | `readOnlyHint: true`    | Clears the in-memory cached scan arena to release RAM.                                                        |
-| **`find_duplicate_files`**    | `readOnlyHint: true`    | Finds exact duplicate files using parallel size-bucketing + BLAKE3 hashing, sorted by wasted bytes.           |
-| **`get_dev_caches_summary`**  | `readOnlyHint: true`    | Audits global developer & local AI caches (Xcode, Docker, Homebrew, Cargo, npm/pnpm, pip/uv, Ollama, HF).     |
-| **`find_stale_projects`**     | `readOnlyHint: true`    | Finds regeneratable bloat dirs (`node_modules`, `target`, `.venv`) in projects untouched for >= N days.       |
-| **`find_cloud_placeholders`** | `readOnlyHint: true`    | Lists cloud-only offloaded placeholder files (iCloud/OneDrive stubs taking 0 local disk bytes).               |
-| **`save_snapshot`**           | `readOnlyHint: false`   | Saves a lightweight directory-size snapshot of the scanned directory to track growth over time.               |
-| **`list_snapshots`**          | `readOnlyHint: true`    | Lists saved storage snapshots sorted newest-first, optionally filtered by root path.                          |
-| **`diff_snapshots`**          | `readOnlyHint: true`    | Compares two snapshots (or a snapshot vs. live scan) to pinpoint which directories grew or shrank.            |
-| **`archive_path`**            | `destructiveHint: true` | Compresses a file or directory into `.tar.gz` with optional verified Trash of the original and `dry_run`.     |
-| **`render_treemap_svg`**      | `readOnlyHint: true`    | Renders a self-contained dark-mode SVG treemap of the current or specified directory.                         |
-| **`generate_cleanup_plan`**   | `readOnlyHint: true`    | Generates a deduplicated 3-tier (`safe`, `review`, `caution`) cleanup plan with exact reclaimable bytes.      |
-| **`find_largest_dirs`**       | `readOnlyHint: true`    | Finds directories with the largest direct file size or highest direct file count (spots log/cache floods).    |
-| **`find_empty_dirs`**         | `readOnlyHint: true`    | Lists empty directories (0 files) under the scanned path for safe cleanup.                                    |
-| **`find_broken_symlinks`**    | `readOnlyHint: true`    | Lists dangling symlinks whose target paths no longer exist on disk.                                           |
-| **`trash_paths`**             | `destructiveHint: true` | Safely moves files or directories to the OS Trash (protected system paths blocked). Supports `dry_run: true`. |
-| **`reveal_in_file_manager`**  | `readOnlyHint: true`    | Highlights a file or folder in Finder, File Explorer, or Linux file manager.                                  |
+| Tool                           | Annotations             | Description                                                                                                   |
+| :----------------------------- | :---------------------- | :------------------------------------------------------------------------------------------------------------ |
+| **`scan_directory`**           | `readOnlyHint: true`    | Scans a directory across all CPU cores and caches the arena in memory for instant queries.                    |
+| **`list_children`**            | `readOnlyHint: true`    | Lists child entries of a folder directly from memory with sorting and pagination, with no rescan.             |
+| **`search_files`**             | `readOnlyHint: true`    | Case-insensitive multi-core search by name, path, extension, category, or file size.                          |
+| **`get_largest_files`**        | `readOnlyHint: true`    | Returns the largest files sorted descending, with category and minimum age filters.                           |
+| **`get_group_summary`**        | `readOnlyHint: true`    | Groups storage by `category`, `extension`, `size_tier`, or `age`.                                             |
+| **`get_bloat_dirs`**           | `readOnlyHint: true`    | Finds regeneratable build/cache directories (`node_modules`, `target`, `.venv`, `DerivedData`).               |
+| **`list_volumes`**             | `readOnlyHint: true`    | Lists mounted disks, filesystems, and common user target folders with usage stats.                            |
+| **`get_cache_status`**         | `readOnlyHint: true`    | Returns cached root path, total files/nodes, scan duration, and memory metrics.                               |
+| **`get_directory_tree`**       | `readOnlyHint: true`    | Returns a depth-limited, size-pruned tree of the heaviest branches in a single call.                          |
+| **`get_path_details`**         | `readOnlyHint: true`    | Inspects detailed metadata for a path (disk vs. logical size, category, bloat reason, flags, breadcrumbs).    |
+| **`get_scan_warnings`**        | `readOnlyHint: true`    | Lists permission-denied or skipped paths from the last scan so you know if totals may be incomplete.          |
+| **`clear_cache`**              | `readOnlyHint: true`    | Clears the in-memory cached scan arena to release RAM.                                                        |
+| **`find_duplicate_files`**     | `readOnlyHint: true`    | Finds exact duplicate files using parallel size-bucketing + BLAKE3 hashing, sorted by wasted bytes.           |
+| **`get_dev_caches_summary`**   | `readOnlyHint: true`    | Audits global developer & local AI caches (Xcode, Docker, Homebrew, Cargo, npm/pnpm, pip/uv, Ollama, HF).     |
+| **`find_stale_projects`**      | `readOnlyHint: true`    | Finds regeneratable bloat dirs (`node_modules`, `target`, `.venv`) in projects untouched for >= N days.       |
+| **`find_cloud_placeholders`**  | `readOnlyHint: true`    | Lists cloud-only offloaded placeholder files (iCloud/OneDrive stubs taking 0 local disk bytes).               |
+| **`save_snapshot`**            | `readOnlyHint: false`   | Saves a lightweight directory-size snapshot of the scanned directory to track growth over time.               |
+| **`list_snapshots`**           | `readOnlyHint: true`    | Lists saved storage snapshots sorted newest-first, optionally filtered by root path.                          |
+| **`diff_snapshots`**           | `readOnlyHint: true`    | Compares two snapshots (or a snapshot vs. live scan) to pinpoint which directories grew or shrank.            |
+| **`archive_path`**             | `destructiveHint: true` | Compresses a file or directory into `.tar.gz` with optional verified Trash of the original and `dry_run`.     |
+| **`render_treemap_svg`**       | `readOnlyHint: true`    | Renders a self-contained dark-mode SVG treemap of the current or specified directory.                         |
+| **`generate_cleanup_plan`**    | `readOnlyHint: true`    | Generates a deduplicated 3-tier (`safe`, `review`, `caution`) cleanup plan with exact reclaimable bytes.      |
+| **`find_largest_dirs`**        | `readOnlyHint: true`    | Finds directories with the largest direct file size or highest direct file count (spots log/cache floods).    |
+| **`find_empty_dirs`**          | `readOnlyHint: true`    | Lists empty directories (0 files) under the scanned path for safe cleanup.                                    |
+| **`find_broken_symlinks`**     | `readOnlyHint: true`    | Lists dangling symlinks whose target paths no longer exist on disk.                                           |
+| **`get_storage_health_score`** | `readOnlyHint: true`    | Computes a 0–100 storage health score, grade (A–F), bloat ratio, volume pressure, and action highlights.      |
+| **`export_html_report`**       | `readOnlyHint: false`   | Generates and writes a self-contained offline HTML storage audit report (with embedded SVG treemap) to disk.  |
+| **`trash_paths`**              | `destructiveHint: true` | Safely moves files or directories to the OS Trash (protected system paths blocked). Supports `dry_run: true`. |
+| **`reveal_in_file_manager`**   | `readOnlyHint: true`    | Highlights a file or folder in Finder, File Explorer, or Linux file manager.                                  |
 
 ---
 

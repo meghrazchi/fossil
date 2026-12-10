@@ -6,6 +6,7 @@
     ArrowUp,
     ChevronRight,
     Download,
+    FileText,
     Home,
     RefreshCw,
     Search,
@@ -29,6 +30,7 @@
     cancelScan,
     deleteNodesPermanently,
     diffSnapshotWithCurrent,
+    exportHtmlReport,
     exportTreemapSvg,
     findDuplicateFiles,
     generateCleanupPlan,
@@ -40,6 +42,7 @@
     getLargestFiles,
     getNodeDetails,
     getScanWarnings,
+    getStorageHealthScore,
     getTreemapLayout,
     getVolumes,
     listSnapshots,
@@ -63,6 +66,7 @@
     SizeMetric,
     SnapshotDiff,
     SnapshotSummary,
+    StorageHealthScore,
     TreemapRect,
     VolumeInfo,
   } from './lib/types';
@@ -98,6 +102,43 @@
   let snapshotsLoading = $state(false);
   let cleanupPlan = $state<CleanupPlan | null>(null);
   let cleanupPlanLoading = $state(false);
+  let healthScore = $state<StorageHealthScore | null>(null);
+
+  async function refreshHealthScore() {
+    if (!scanSummary) return;
+    try {
+      healthScore = await getStorageHealthScore(currentRootId, metric);
+    } catch {
+      // ignore
+    }
+  }
+
+  $effect(() => {
+    if (scanSummary) {
+      void currentRootId;
+      void metric;
+      refreshHealthScore();
+    } else {
+      healthScore = null;
+    }
+  });
+
+  async function handleExportHtmlReport() {
+    if (!scanSummary) return;
+    try {
+      const dest = await save({
+        title: 'Export HTML Storage Report',
+        defaultPath: `${scanSummary.root_name || 'fossil'}-report.html`,
+        filters: [{ name: 'HTML Report', extensions: ['html'] }],
+      });
+      if (dest) {
+        await exportHtmlReport(currentRootId, metric, dest);
+        showToast(`Exported HTML report to ${dest}`);
+      }
+    } catch (err) {
+      showToast(`HTML report export failed: ${String(err)}`);
+    }
+  }
 
   async function handleBatchTrash(nodeIds: number[]) {
     if (nodeIds.length === 0) return;
@@ -595,6 +636,14 @@
         </button>
 
         <button
+          title="Export Standalone HTML Audit Report"
+          onclick={handleExportHtmlReport}
+          class="cursor-pointer rounded-lg border border-zinc-800 bg-zinc-900 px-2 py-1 text-[11px] font-medium text-zinc-400 transition hover:text-zinc-200"
+        >
+          <FileText class="h-3.5 w-3.5" />
+        </button>
+
+        <button
           title="Connect AI Assistants (MCP)"
           onclick={() => (isMcpModalOpen = true)}
           class="cursor-pointer inline-flex items-center gap-1.5 rounded-lg border border-purple-500/30 bg-purple-500/10 px-2.5 py-1 text-[11px] font-medium text-purple-300 hover:bg-purple-500/20 transition"
@@ -752,6 +801,20 @@
         </div>
 
         <div class="flex items-center gap-3">
+          {#if healthScore}
+            <button
+              title={healthScore.highlights.join(' • ')}
+              onclick={() => handleTabChange('plan')}
+              class="inline-flex cursor-pointer items-center gap-1 rounded-full border px-2 py-0.5 font-mono text-[10px] font-semibold transition {healthScore.score >=
+              80
+                ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300 hover:bg-emerald-500/20'
+                : healthScore.score >= 60
+                  ? 'border-amber-500/30 bg-amber-500/10 text-amber-300 hover:bg-amber-500/20'
+                  : 'border-rose-500/30 bg-rose-500/10 text-rose-300 hover:bg-rose-500/20'}"
+            >
+              Health: {healthScore.score}/100 ({healthScore.grade})
+            </button>
+          {/if}
           {#if scanSummary.warnings_count > 0}
             <button
               onclick={openWarningsModal}
