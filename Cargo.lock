@@ -1279,7 +1279,7 @@ dependencies = [
 
 [[package]]
 name = "fossil"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "fossil-core",
  "fossil-mcp",
@@ -1295,7 +1295,7 @@ dependencies = [
 
 [[package]]
 name = "fossil-cli"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "clap",
  "fossil-core",
@@ -1309,7 +1309,7 @@ dependencies = [
 
 [[package]]
 name = "fossil-core"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "bitflags 2.13.2",
  "blake3",
@@ -1329,7 +1329,7 @@ dependencies = [
 
 [[package]]
 name = "fossil-mcp"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "fastrand",
  "fossil-core",
