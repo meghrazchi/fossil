@@ -1,5 +1,6 @@
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use rustc_hash::FxHashMap;
@@ -111,8 +112,13 @@ pub fn build_snapshot(
     };
     let root_path_str = root_path.to_string_lossy().into_owned();
 
-    // Deterministic, URL/filename-safe unique ID
-    let hash_prefix = blake3::hash(format!("{root_path_str}:{now_ms}").as_bytes()).to_hex();
+    // URL/filename-safe unique ID. The process-wide sequence number keeps IDs distinct when two
+    // snapshots of the same root are taken within the same millisecond.
+    static SNAPSHOT_SEQ: AtomicU64 = AtomicU64::new(0);
+    let seq = SNAPSHOT_SEQ.fetch_add(1, Ordering::Relaxed);
+    let hash_prefix =
+        blake3::hash(format!("{root_path_str}:{now_ms}:{}:{seq}", std::process::id()).as_bytes())
+            .to_hex();
     let id = format!("snap-{now_ms}-{}", &hash_prefix[..8]);
 
     let mut entries = Vec::new();

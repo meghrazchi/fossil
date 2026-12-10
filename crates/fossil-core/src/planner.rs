@@ -132,17 +132,22 @@ pub fn build_cleanup_plan(
         });
     }
 
-    // Tier 2 (Review): Exact duplicate files (recommend older copies, keep newest index 0)
+    // Tier 2 (Review): Exact duplicate files. Copies inside an already-recommended directory are
+    // ignored, so the kept copy is always the newest one that survives the plan; otherwise
+    // following the plan could delete every copy of the file.
     let dup_report =
         cleanup::find_duplicate_files(arena, root_id, opts.min_duplicate_bytes, opts.limit);
     for group in dup_report.groups {
-        let newest_path = group
+        let mut survivors = group
             .files
-            .first()
-            .map(|f| f.path.as_str())
-            .unwrap_or("newest copy");
-        for dup in group.files.iter().skip(1) {
-            if is_under_covered_dir(arena, dup.id, &covered_dirs) || !seen_nodes.insert(dup.id) {
+            .iter()
+            .filter(|f| !is_under_covered_dir(arena, f.id, &covered_dirs));
+        let Some(keeper) = survivors.next() else {
+            continue;
+        };
+        let newest_path = keeper.path.as_str();
+        for dup in survivors {
+            if !seen_nodes.insert(dup.id) {
                 continue;
             }
             let bytes = match opts.metric {
@@ -364,5 +369,65 @@ mod tests {
         assert!(plan.items.iter().any(|i| i.tier == RiskTier::Review));
         // Ensure files inside node_modules were deduplicated out
         assert!(!plan.items.iter().any(|i| i.name.starts_with("dup_inside_")));
+    }
+
+    #[test]
+    fn keeps_a_surviving_copy_when_newest_duplicate_is_in_recommended_dir() {
+        let dir = tempdir().unwrap();
+        let nm = dir.path().join("stale_proj").join("node_modules");
+        fs::create_dir_all(&nm).unwrap();
+        fs::write(dir.path().join("stale_proj").join("app.js"), "x").unwrap();
+        let bytes = vec![b'Z'; 4096];
+        fs::write(nm.join("inside.bin"), &bytes).unwrap();
+        fs::write(dir.path().join("outside1.bin"), &bytes).unwrap();
+        fs::write(dir.path().join("outside2.bin"), &bytes).unwrap();
+
+        let cancel = Arc::new(AtomicBool::new(false));
+        let mut arena = scan_directory(
+            dir.path().to_path_buf(),
+            &ScanOptions::default(),
+            &cancel,
+            |_| {},
+        )
+        .unwrap();
+
+        let old_ts = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs() as i64
+            - (100 * 86_400);
+        // Make the copy inside node_modules the newest one, so it would be picked as the keeper.
+        let inside_ids: Vec<usize> = (0..arena.nodes.len())
+            .filter(|&i| arena.node_name(i as NodeId) == "inside.bin")
+            .collect();
+        assert_eq!(inside_ids.len(), 1);
+        for node in &mut arena.nodes {
+            node.modified_ts = old_ts;
+        }
+        arena.nodes[inside_ids[0]].modified_ts = old_ts + 86_400;
+
+        let plan = build_cleanup_plan(
+            &arena,
+            0,
+            CleanupPlanOptions {
+                stale_project_days: 60,
+                min_duplicate_bytes: 1024,
+                metric: SizeMetric::Logical,
+                ..Default::default()
+            },
+        );
+
+        assert!(
+            plan.items
+                .iter()
+                .any(|i| i.tier == RiskTier::Safe && i.name == "node_modules")
+        );
+        let outside_dups: Vec<_> = plan
+            .items
+            .iter()
+            .filter(|i| i.name.starts_with("outside"))
+            .collect();
+        assert_eq!(outside_dups.len(), 1, "one outside copy must be kept");
+        assert_eq!(plan.review_bytes, 4096);
     }
 }
