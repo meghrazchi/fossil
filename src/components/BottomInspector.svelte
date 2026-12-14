@@ -14,6 +14,7 @@
     History,
     Camera,
     ShieldCheck,
+    Activity,
   } from '@lucide/svelte';
   import { CATEGORY_BY_KEY } from '../lib/colors';
   import { formatBytes, formatCount, formatDate, formatPercent } from '../lib/format';
@@ -27,6 +28,7 @@
     SizeMetric,
     SnapshotDiff,
     SnapshotSummary,
+    StorageAnalytics,
   } from '../lib/types';
 
   export type InspectorTab =
@@ -38,7 +40,8 @@
     | 'duplicates'
     | 'caches'
     | 'snapshots'
-    | 'plan';
+    | 'plan'
+    | 'analytics';
 
   interface Props {
     activeTab: InspectorTab;
@@ -59,11 +62,14 @@
     snapshotsLoading: boolean;
     cleanupPlan: CleanupPlan | null;
     cleanupPlanLoading: boolean;
+    storageAnalytics: StorageAnalytics | null;
+    analyticsLoading: boolean;
     activeExtFilter: string | null;
     onTabChange: (tab: InspectorTab) => void;
     onSaveSnapshot: () => void;
     onDiffSnapshot: (id: string) => void;
     onBatchTrash: (nodeIds: number[]) => void;
+    onSearchExtension: (ext: string) => void;
     onSelectCategory: (cat: FileCategory | null) => void;
     onSelectExtension: (ext: string | null) => void;
     onZoom: (nodeId: number) => void;
@@ -91,11 +97,14 @@
     snapshotsLoading,
     cleanupPlan,
     cleanupPlanLoading,
+    storageAnalytics,
+    analyticsLoading,
     activeExtFilter,
     onTabChange,
     onSaveSnapshot,
     onDiffSnapshot,
     onBatchTrash,
+    onSearchExtension,
     onSelectCategory,
     onSelectExtension,
     onZoom,
@@ -259,6 +268,17 @@
             {cleanupPlan.total_items}
           </span>
         {/if}
+      </button>
+
+      <button
+        onclick={() => onTabChange('analytics')}
+        class="inline-flex cursor-pointer items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition {activeTab ===
+        'analytics'
+          ? 'bg-zinc-800 text-white'
+          : 'text-zinc-400 hover:bg-zinc-900 hover:text-zinc-200'}"
+      >
+        <Activity class="h-3.5 w-3.5 text-sky-400" />
+        Analytics
       </button>
     </div>
 
@@ -896,6 +916,118 @@
                 </div>
               </div>
             {/each}
+          </div>
+        {/if}
+      </div>
+    {:else if activeTab === 'analytics'}
+      <div class="p-3 space-y-3 text-xs">
+        {#if analyticsLoading}
+          <div class="py-8 text-center text-zinc-400">Computing storage analytics...</div>
+        {:else if !storageAnalytics}
+          <div class="py-8 text-center text-zinc-500">No analytics data available.</div>
+        {:else}
+          <div class="grid grid-cols-2 gap-2 sm:grid-cols-4">
+            <div class="rounded-lg border border-zinc-800/80 bg-zinc-900/50 px-3 py-2">
+              <div class="text-[10px] uppercase tracking-wide text-zinc-500">On Disk</div>
+              <div class="mt-0.5 font-mono text-sm font-semibold text-zinc-100 tabular-nums">
+                {formatBytes(storageAnalytics.total_disk_bytes)}
+              </div>
+            </div>
+            <div class="rounded-lg border border-zinc-800/80 bg-zinc-900/50 px-3 py-2">
+              <div class="text-[10px] uppercase tracking-wide text-zinc-500">Logical Size</div>
+              <div class="mt-0.5 font-mono text-sm font-semibold text-zinc-200 tabular-nums">
+                {formatBytes(storageAnalytics.total_logical_bytes)}
+              </div>
+            </div>
+            <div class="rounded-lg border border-zinc-800/80 bg-zinc-900/50 px-3 py-2">
+              <div class="text-[10px] uppercase tracking-wide text-zinc-500">Cluster Slack</div>
+              <div class="mt-0.5 font-mono text-sm font-semibold text-amber-300 tabular-nums">
+                {formatBytes(storageAnalytics.total_slack_bytes)}
+                <span class="text-[10px] font-normal text-zinc-400">
+                  ({storageAnalytics.slack_percent.toFixed(1)}%)
+                </span>
+              </div>
+            </div>
+            <div class="rounded-lg border border-zinc-800/80 bg-zinc-900/50 px-3 py-2">
+              <div class="text-[10px] uppercase tracking-wide text-zinc-500">Files / Dirs</div>
+              <div class="mt-0.5 font-mono text-sm font-semibold text-sky-300 tabular-nums">
+                {formatCount(storageAnalytics.total_files)} / {formatCount(
+                  storageAnalytics.total_dirs,
+                )}
+              </div>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-1 gap-3 lg:grid-cols-3">
+            <div class="rounded-lg border border-zinc-800/80 bg-zinc-900/40 p-2.5 space-y-1.5">
+              <div class="text-[11px] font-semibold text-zinc-300">File Age Distribution</div>
+              {#each storageAnalytics.age_buckets as bucket (bucket.label)}
+                {@const bBytes = metric === 'disk' ? bucket.disk_bytes : bucket.logical_bytes}
+                <div class="space-y-0.5">
+                  <div class="flex items-center justify-between text-[11px]">
+                    <span class="text-zinc-300">{bucket.label}</span>
+                    <span class="font-mono tabular-nums text-zinc-400">
+                      {formatBytes(bBytes)} ({bucket.percent.toFixed(1)}%) · {formatCount(
+                        bucket.file_count,
+                      )}
+                    </span>
+                  </div>
+                  <div class="h-1.5 w-full overflow-hidden rounded-full bg-zinc-800">
+                    <div
+                      class="h-full rounded-full bg-sky-500"
+                      style="width: {Math.max(bucket.percent, bucket.file_count > 0 ? 1 : 0)}%"
+                    ></div>
+                  </div>
+                </div>
+              {/each}
+            </div>
+
+            <div class="rounded-lg border border-zinc-800/80 bg-zinc-900/40 p-2.5 space-y-1.5">
+              <div class="text-[11px] font-semibold text-zinc-300">
+                File Size Distribution &amp; Slack
+              </div>
+              {#each storageAnalytics.size_buckets as bucket (bucket.label)}
+                {@const bBytes = metric === 'disk' ? bucket.disk_bytes : bucket.logical_bytes}
+                <div class="space-y-0.5">
+                  <div class="flex items-center justify-between text-[11px]">
+                    <span class="text-zinc-300">{bucket.label}</span>
+                    <span class="font-mono tabular-nums text-zinc-400">
+                      {formatBytes(bBytes)} ({bucket.percent.toFixed(1)}%) · {formatCount(
+                        bucket.file_count,
+                      )}
+                    </span>
+                  </div>
+                  <div class="h-1.5 w-full overflow-hidden rounded-full bg-zinc-800">
+                    <div
+                      class="h-full rounded-full bg-purple-500"
+                      style="width: {Math.max(bucket.percent, bucket.file_count > 0 ? 1 : 0)}%"
+                    ></div>
+                  </div>
+                </div>
+              {/each}
+            </div>
+
+            <div class="rounded-lg border border-zinc-800/80 bg-zinc-900/40 p-2.5 space-y-1">
+              <div class="text-[11px] font-semibold text-zinc-300">
+                Top Extensions <span class="font-normal text-zinc-500">(click to filter)</span>
+              </div>
+              <div class="max-h-44 overflow-y-auto space-y-1 pr-1">
+                {#each storageAnalytics.top_extensions as ext (ext.extension)}
+                  {@const eBytes = metric === 'disk' ? ext.disk_bytes : ext.logical_bytes}
+                  <button
+                    onclick={() => onSearchExtension(ext.extension)}
+                    class="flex w-full cursor-pointer items-center justify-between rounded px-1.5 py-1 text-left text-[11px] hover:bg-zinc-800/80"
+                  >
+                    <span class="font-mono font-medium text-amber-300">{ext.extension}</span>
+                    <span class="font-mono tabular-nums text-zinc-400">
+                      {formatBytes(eBytes)} ({ext.percent.toFixed(1)}%) · {formatCount(
+                        ext.file_count,
+                      )}
+                    </span>
+                  </button>
+                {/each}
+              </div>
+            </div>
           </div>
         {/if}
       </div>

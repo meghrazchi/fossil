@@ -260,3 +260,46 @@ export interface TreemapRect {
   kindIndex: number;
   flags: number;
 }
+
+export interface AgeBucket {
+  label: string;
+  min_days: number;
+  max_days: number | null;
+  file_count: number;
+  logical_bytes: number;
+  disk_bytes: number;
+  percent: number;
+}
+
+export interface SizeBucket {
+  label: string;
+  min_bytes: number;
+  max_bytes: number | null;
+  file_count: number;
+  logical_bytes: number;
+  disk_bytes: number;
+  slack_bytes: number;
+  percent: number;
+}
+
+export interface ExtensionStat {
+  extension: string;
+  file_count: number;
+  logical_bytes: number;
+  disk_bytes: number;
+  percent: number;
+}
+
+export interface StorageAnalytics {
+  root_path: string;
+  metric: SizeMetric;
+  total_files: number;
+  total_dirs: number;
+  total_logical_bytes: number;
+  total_disk_bytes: number;
+  total_slack_bytes: number;
+  slack_percent: number;
+  age_buckets: AgeBucket[];
+  size_buckets: SizeBucket[];
+  top_extensions: ExtensionStat[];
+}

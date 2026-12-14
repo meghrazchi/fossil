@@ -14,6 +14,7 @@
     AlertCircle,
     Bot,
     Sparkles,
+    Table,
     X,
   } from '@lucide/svelte';
   import DrivePicker from './components/DrivePicker.svelte';
@@ -30,6 +31,7 @@
     cancelScan,
     deleteNodesPermanently,
     diffSnapshotWithCurrent,
+    exportCsvReport,
     exportHtmlReport,
     exportTreemapSvg,
     findDuplicateFiles,
@@ -42,6 +44,7 @@
     getLargestFiles,
     getNodeDetails,
     getScanWarnings,
+    getStorageAnalytics,
     getStorageHealthScore,
     getTreemapLayout,
     getVolumes,
@@ -66,6 +69,7 @@
     SizeMetric,
     SnapshotDiff,
     SnapshotSummary,
+    StorageAnalytics,
     StorageHealthScore,
     TreemapRect,
     VolumeInfo,
@@ -102,6 +106,8 @@
   let snapshotsLoading = $state(false);
   let cleanupPlan = $state<CleanupPlan | null>(null);
   let cleanupPlanLoading = $state(false);
+  let storageAnalytics = $state<StorageAnalytics | null>(null);
+  let analyticsLoading = $state(false);
   let healthScore = $state<StorageHealthScore | null>(null);
 
   async function refreshHealthScore() {
@@ -118,10 +124,44 @@
       void currentRootId;
       void metric;
       refreshHealthScore();
+      storageAnalytics = null;
+      if (activeTab === 'analytics') {
+        void loadStorageAnalytics();
+      }
     } else {
       healthScore = null;
+      storageAnalytics = null;
     }
   });
+
+  async function loadStorageAnalytics() {
+    if (!scanSummary) return;
+    analyticsLoading = true;
+    try {
+      storageAnalytics = await getStorageAnalytics(currentRootId, metric, 20);
+    } catch (err) {
+      showToast(`Analytics error: ${String(err)}`);
+    } finally {
+      analyticsLoading = false;
+    }
+  }
+
+  async function handleExportCsvReport() {
+    if (!scanSummary) return;
+    try {
+      const dest = await save({
+        title: 'Export CSV Report',
+        defaultPath: `${scanSummary.root_name || 'fossil'}-files.csv`,
+        filters: [{ name: 'CSV Spreadsheet', extensions: ['csv'] }],
+      });
+      if (dest) {
+        await exportCsvReport(currentRootId, metric, dest, 1000);
+        showToast(`Exported CSV report to ${dest}`);
+      }
+    } catch (err) {
+      showToast(`CSV export failed: ${String(err)}`);
+    }
+  }
 
   async function handleExportHtmlReport() {
     if (!scanSummary) return;
@@ -251,6 +291,8 @@
       } finally {
         cleanupPlanLoading = false;
       }
+    } else if (tab === 'analytics' && !storageAnalytics && !analyticsLoading && scanSummary) {
+      await loadStorageAnalytics();
     }
   }
 
@@ -644,6 +686,14 @@
         </button>
 
         <button
+          title="Export Largest Files as CSV"
+          onclick={handleExportCsvReport}
+          class="cursor-pointer rounded-lg border border-zinc-800 bg-zinc-900 px-2 py-1 text-[11px] font-medium text-zinc-400 transition hover:text-zinc-200"
+        >
+          <Table class="h-3.5 w-3.5" />
+        </button>
+
+        <button
           title="Connect AI Assistants (MCP)"
           onclick={() => (isMcpModalOpen = true)}
           class="cursor-pointer inline-flex items-center gap-1.5 rounded-lg border border-purple-500/30 bg-purple-500/10 px-2.5 py-1 text-[11px] font-medium text-purple-300 hover:bg-purple-500/20 transition"
@@ -772,11 +822,17 @@
             {snapshotsLoading}
             {cleanupPlan}
             {cleanupPlanLoading}
+            {storageAnalytics}
+            {analyticsLoading}
             {activeExtFilter}
             onTabChange={handleTabChange}
             onSaveSnapshot={handleSaveSnapshot}
             onDiffSnapshot={handleDiffSnapshot}
             onBatchTrash={handleBatchTrash}
+            onSearchExtension={(ext) => {
+              searchQuery = ext === '(no ext)' ? '' : `*${ext}`;
+              activeTab = 'largest';
+            }}
             onSelectCategory={(cat) => (activeCategory = cat)}
             onSelectExtension={(ext) => (activeExtFilter = ext)}
             onZoom={zoomTo}

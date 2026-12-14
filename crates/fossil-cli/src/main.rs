@@ -4,8 +4,10 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
 use clap::{Parser, Subcommand, ValueEnum};
+use fossil_core::analytics;
 use fossil_core::archive;
 use fossil_core::arena::SizeMetric;
+use fossil_core::budget::{self, BudgetRules};
 use fossil_core::classify::FileCategory;
 use fossil_core::cleanup;
 use fossil_core::grouping::{self, GroupBy, NodeItem, SortField};
@@ -229,6 +231,50 @@ enum Commands {
         #[arg(long, value_enum, default_value_t = CliMetric::Disk)]
         metric: CliMetric,
     },
+    /// Show file age distribution, size distribution, cluster slack, and top extensions
+    Analytics {
+        path: PathBuf,
+        #[arg(long, default_value_t = 15)]
+        top_ext: usize,
+        #[arg(long, value_enum, default_value_t = CliMetric::Disk)]
+        metric: CliMetric,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Evaluate storage budget thresholds (exits with code 2 on violation for CI/cron)
+    Check {
+        path: PathBuf,
+        #[arg(long)]
+        config: Option<PathBuf>,
+        #[arg(long)]
+        max_total: Option<String>,
+        #[arg(long)]
+        max_bloat: Option<String>,
+        #[arg(long)]
+        max_bloat_percent: Option<f64>,
+        #[arg(long)]
+        max_file: Option<String>,
+        #[arg(long)]
+        min_health: Option<u8>,
+        #[arg(long)]
+        min_free: Option<f64>,
+        #[arg(long, value_enum, default_value_t = CliMetric::Disk)]
+        metric: CliMetric,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Export scan results in CSV, JSON, HTML, or SVG format
+    Export {
+        path: PathBuf,
+        #[arg(short, long, value_enum, default_value_t = ExportFormat::Csv)]
+        format: ExportFormat,
+        #[arg(short, long)]
+        output: PathBuf,
+        #[arg(long, default_value_t = 500)]
+        limit: usize,
+        #[arg(long, value_enum, default_value_t = CliMetric::Disk)]
+        metric: CliMetric,
+    },
     /// List mounted volumes and quick targets
     Volumes {
         #[arg(long)]
@@ -243,6 +289,14 @@ enum Commands {
     Reveal { path: PathBuf },
     /// Model Context Protocol (MCP) server for Gemini, Claude, ChatGPT, and AI agents
     Mcp(McpArgs),
+}
+
+#[derive(ValueEnum, Clone, Copy, Debug)]
+enum ExportFormat {
+    Csv,
+    Json,
+    Html,
+    Svg,
 }
 
 #[derive(clap::Args, Clone, Debug)]
@@ -870,6 +924,190 @@ fn run(cli: Cli) -> Result<(), String> {
             println!(
                 "Exported HTML storage report ({}) to {}",
                 format_bytes(html.len() as u64),
+                output.display()
+            );
+            Ok(())
+        }
+        Commands::Analytics {
+            path,
+            top_ext,
+            metric,
+            json: as_json,
+        } => {
+            let m: SizeMetric = metric.into();
+            let arena = scan_path(path, true, false, None)?;
+            let stats = analytics::compute_storage_analytics(&arena, 0, m, top_ext);
+            if as_json {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&stats).map_err(|e| e.to_string())?
+                );
+            } else {
+                println!("Storage Analytics — {}", stats.root_path);
+                println!(
+                    "  Files: {}  |  Dirs: {}  |  Disk: {}  |  Logical: {}  |  Slack: {} ({:.1}%)",
+                    stats.total_files,
+                    stats.total_dirs,
+                    format_bytes(stats.total_disk_bytes),
+                    format_bytes(stats.total_logical_bytes),
+                    format_bytes(stats.total_slack_bytes),
+                    stats.slack_percent
+                );
+                println!("\nFile Age Distribution:");
+                for b in &stats.age_buckets {
+                    let bytes = match m {
+                        SizeMetric::Disk => b.disk_bytes,
+                        SizeMetric::Logical => b.logical_bytes,
+                    };
+                    let bar = "#".repeat(((b.percent / 100.0) * 24.0).round() as usize);
+                    println!(
+                        "  {:<12} {:>9} ({:>5.1}%)  [{:<24}]  {} files",
+                        b.label,
+                        format_bytes(bytes),
+                        b.percent,
+                        bar,
+                        b.file_count
+                    );
+                }
+                println!("\nFile Size Distribution:");
+                for b in &stats.size_buckets {
+                    let bytes = match m {
+                        SizeMetric::Disk => b.disk_bytes,
+                        SizeMetric::Logical => b.logical_bytes,
+                    };
+                    let bar = "#".repeat(((b.percent / 100.0) * 24.0).round() as usize);
+                    println!(
+                        "  {:<12} {:>9} ({:>5.1}%)  [{:<24}]  {} files  (slack {})",
+                        b.label,
+                        format_bytes(bytes),
+                        b.percent,
+                        bar,
+                        b.file_count,
+                        format_bytes(b.slack_bytes)
+                    );
+                }
+                println!("\nTop Extensions:");
+                for e in &stats.top_extensions {
+                    let bytes = match m {
+                        SizeMetric::Disk => e.disk_bytes,
+                        SizeMetric::Logical => e.logical_bytes,
+                    };
+                    println!(
+                        "  {:<14} {:>9} ({:>5.1}%)  {} files",
+                        e.extension,
+                        format_bytes(bytes),
+                        e.percent,
+                        e.file_count
+                    );
+                }
+            }
+            Ok(())
+        }
+        Commands::Check {
+            path,
+            config,
+            max_total,
+            max_bloat,
+            max_bloat_percent,
+            max_file,
+            min_health,
+            min_free,
+            metric,
+            json: as_json,
+        } => {
+            let m: SizeMetric = metric.into();
+            let mut rules = if let Some(cfg_path) = config {
+                budget::load_budget_file(&cfg_path)?
+            } else {
+                let auto_cfg = path.join(".fossilbudget.toml");
+                if auto_cfg.is_file() {
+                    budget::load_budget_file(&auto_cfg)?
+                } else {
+                    BudgetRules::default()
+                }
+            };
+            if let Some(s) = max_total {
+                rules.max_total_bytes = Some(budget::parse_human_size(&s)?);
+            }
+            if let Some(s) = max_bloat {
+                rules.max_bloat_bytes = Some(budget::parse_human_size(&s)?);
+            }
+            if let Some(v) = max_bloat_percent {
+                rules.max_bloat_ratio_percent = Some(v);
+            }
+            if let Some(s) = max_file {
+                rules.max_single_file_bytes = Some(budget::parse_human_size(&s)?);
+            }
+            if let Some(v) = min_health {
+                rules.min_health_score = Some(v);
+            }
+            if let Some(v) = min_free {
+                rules.min_volume_free_percent = Some(v);
+            }
+            if rules.is_empty() {
+                return Err("No budget rules specified (pass flags like --max-total, --min-health, --min-free, or provide .fossilbudget.toml)".to_owned());
+            }
+
+            let arena = scan_path(path, true, false, None)?;
+            let result = budget::evaluate_budget(&arena, 0, m, &rules);
+            if as_json {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&result).map_err(|e| e.to_string())?
+                );
+            } else if result.passed {
+                println!(
+                    "PASS: Storage budget met for {} ({} rule(s) checked, health {}/100)",
+                    result.root_path, result.rules_checked, result.health_score
+                );
+            } else {
+                println!(
+                    "FAIL: {} budget violation(s) for {} ({} rule(s) checked):",
+                    result.violations.len(),
+                    result.root_path,
+                    result.rules_checked
+                );
+                for v in &result.violations {
+                    println!("  ✗ [{}] {}", v.rule, v.message);
+                }
+            }
+            if !result.passed {
+                std::process::exit(2);
+            }
+            Ok(())
+        }
+        Commands::Export {
+            path,
+            format,
+            output,
+            limit,
+            metric,
+        } => {
+            let m: SizeMetric = metric.into();
+            let arena = scan_path(path, true, false, None)?;
+            let content = match format {
+                ExportFormat::Csv => report::render_csv_report(&arena, 0, m, limit),
+                ExportFormat::Html => report::render_html_report(&arena, 0, m),
+                ExportFormat::Svg => treemap::render_treemap_svg(&arena, 0, 1200.0, 720.0, m, 3),
+                ExportFormat::Json => {
+                    let health = report::compute_storage_health(&arena, 0, m);
+                    let stats = analytics::compute_storage_analytics(&arena, 0, m, 25);
+                    let (_, files) =
+                        grouping::get_largest_files(&arena, 0, m, None, None, None, None, 0, limit);
+                    serde_json::to_string_pretty(&json!({
+                        "health": health,
+                        "analytics": stats,
+                        "largest_files": files
+                    }))
+                    .map_err(|e| e.to_string())?
+                }
+            };
+            std::fs::write(&output, &content)
+                .map_err(|e| format!("Failed writing export {}: {e}", output.display()))?;
+            println!(
+                "Exported {:?} report ({}) to {}",
+                format,
+                format_bytes(content.len() as u64),
                 output.display()
             );
             Ok(())

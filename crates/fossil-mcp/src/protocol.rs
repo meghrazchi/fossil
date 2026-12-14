@@ -574,6 +574,65 @@ pub fn tool_definitions() -> Value {
             }
         },
         {
+            "name": "get_storage_analytics",
+            "description": "Compute file age distribution buckets, file size distribution with cluster slack overhead, and top file extensions over the scanned directory.",
+            "annotations": {
+                "readOnlyHint": true,
+                "destructiveHint": false,
+                "openWorldHint": false
+            },
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "path": { "type": "string", "description": "Optional directory path to scan or analyze (defaults to cached scan root)" },
+                    "top_extensions": { "type": "integer", "minimum": 1, "maximum": 100, "description": "Number of top extensions to return (default 20)" },
+                    "metric": { "type": "string", "enum": ["disk", "logical"] }
+                }
+            }
+        },
+        {
+            "name": "check_storage_budget",
+            "description": "Evaluate storage budget rules (max total size, max bloat, max single file size, minimum health score, minimum volume free space, or a .fossilbudget.toml file) against the scanned directory.",
+            "annotations": {
+                "readOnlyHint": true,
+                "destructiveHint": false,
+                "openWorldHint": false
+            },
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "path": { "type": "string", "description": "Optional directory path to scan or evaluate (defaults to cached scan root)" },
+                    "config_path": { "type": "string", "description": "Optional path to a .fossilbudget.toml config file" },
+                    "max_total": { "type": "string", "description": "Maximum total size (e.g. '50GB', '500MB')" },
+                    "max_bloat": { "type": "string", "description": "Maximum regeneratable bloat size (e.g. '5GB')" },
+                    "max_bloat_ratio_percent": { "type": "number", "description": "Maximum bloat percentage (0-100)" },
+                    "max_single_file": { "type": "string", "description": "Maximum single file size (e.g. '100MB')" },
+                    "min_health_score": { "type": "integer", "minimum": 0, "maximum": 100, "description": "Minimum Storage Health Score (0-100)" },
+                    "min_free_percent": { "type": "number", "description": "Minimum free disk space percentage on the host volume" },
+                    "metric": { "type": "string", "enum": ["disk", "logical"] }
+                }
+            }
+        },
+        {
+            "name": "export_csv_report",
+            "description": "Export top largest files from the scanned directory to an RFC-4180 CSV file for spreadsheet or BI analysis.",
+            "annotations": {
+                "readOnlyHint": false,
+                "destructiveHint": false,
+                "openWorldHint": false
+            },
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "output_path": { "type": "string", "description": "Destination .csv file path" },
+                    "path": { "type": "string", "description": "Optional directory path to scan or export (defaults to cached scan root)" },
+                    "limit": { "type": "integer", "minimum": 1, "maximum": 50000, "description": "Maximum number of files to export (default 500)" },
+                    "metric": { "type": "string", "enum": ["disk", "logical"] }
+                },
+                "required": ["output_path"]
+            }
+        },
+        {
             "name": "reveal_in_file_manager",
             "description": "Reveal a file or folder in the native OS file manager (Finder, Explorer, or xdg-open).",
             "annotations": {
@@ -680,6 +739,17 @@ pub fn prompt_definitions() -> Value {
                 {
                     "name": "stale_project_days",
                     "description": "Minimum days untouched for stale project bloat (default: 60)",
+                    "required": false
+                }
+            ]
+        },
+        {
+            "name": "storage-deep-dive",
+            "description": "Run a comprehensive storage deep dive combining health score, age/size/extension analytics, budget check, and tiered cleanup plan.",
+            "arguments": [
+                {
+                    "name": "path",
+                    "description": "Directory to analyze (e.g. ~, ~/Projects)",
                     "required": false
                 }
             ]

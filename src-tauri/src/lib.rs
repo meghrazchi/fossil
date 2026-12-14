@@ -36,6 +36,8 @@ pub fn run() {
             commands::find_broken_symlinks,
             commands::get_storage_health_score,
             commands::export_html_report,
+            commands::get_storage_analytics,
+            commands::export_csv_report,
             commands::get_scan_warnings,
             commands::reveal_in_file_manager,
             commands::trash_nodes,

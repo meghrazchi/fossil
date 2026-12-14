@@ -3,8 +3,10 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use fossil_core::analytics;
 use fossil_core::archive;
 use fossil_core::arena::{FileArena, NodeFlags, NodeId, SizeMetric};
+use fossil_core::budget::{self, BudgetRules};
 use fossil_core::classify::{FileCategory, bloat_dir_reason};
 use fossil_core::cleanup;
 use fossil_core::grouping::{self, GroupBy, SortField};
@@ -262,6 +264,9 @@ impl McpServer {
             "find_broken_symlinks" => self.tool_find_broken_symlinks(args),
             "get_storage_health_score" => self.tool_get_storage_health_score(args),
             "export_html_report" => self.tool_export_html_report(args),
+            "get_storage_analytics" => self.tool_get_storage_analytics(args),
+            "check_storage_budget" => self.tool_check_storage_budget(args),
+            "export_csv_report" => self.tool_export_csv_report(args),
             "trash_paths" => self.tool_trash_paths(args),
             "reveal_in_file_manager" => self.tool_reveal(args),
             _ => Err(format!("Unknown tool: {name}")),
@@ -439,6 +444,31 @@ impl McpServer {
                                          1. Call `generate_cleanup_plan` with path='{target}' and stale_project_days={stale_days}.\n\
                                          2. Present findings grouped by risk tier (`safe`, `review`, `caution`) with exact reclaimable bytes.\n\
                                          3. Ask which tier or items I want to clean, then run `trash_paths` with `dry_run=true` first to confirm."
+                                    )
+                                }
+                            }
+                        ]
+                    }),
+                )
+            }
+            "storage-deep-dive" => {
+                let target = args.get("path").and_then(Value::as_str).unwrap_or("~");
+                JsonRpcResponse::ok(
+                    id,
+                    json!({
+                        "description": format!("Comprehensive storage deep dive for {target}"),
+                        "messages": [
+                            {
+                                "role": "user",
+                                "content": {
+                                    "type": "text",
+                                    "text": format!(
+                                        "Please perform a comprehensive storage deep dive on '{target}' using Fossil MCP tools.\n\
+                                         1. Call `scan_directory` with path='{target}'.\n\
+                                         2. Call `get_storage_health_score` to assess overall health and volume free-space pressure.\n\
+                                         3. Call `get_storage_analytics` to inspect file age distribution, size distribution, cluster slack, and top extensions.\n\
+                                         4. Call `generate_cleanup_plan` to surface prioritized safe/review/caution reclaim opportunities.\n\
+                                         5. Summarize key findings and ask before executing any cleanup or export."
                                     )
                                 }
                             }
@@ -1544,6 +1574,133 @@ impl McpServer {
         let payload = json!({
             "output_path": out_path.to_string_lossy(),
             "report_bytes": html.len()
+        });
+        Ok((summary_text, payload))
+    }
+
+    fn tool_get_storage_analytics(&self, args: &Value) -> Result<(String, Value), String> {
+        let path = args.get("path").and_then(Value::as_str);
+        let metric = parse_metric(args.get("metric").and_then(Value::as_str))?;
+        let top_ext = args
+            .get("top_extensions")
+            .and_then(Value::as_u64)
+            .map_or(20, |v| v as usize)
+            .clamp(1, 100);
+
+        let root_id = self.resolve_arena_root(path)?;
+        let guard = self.arena.read();
+        let arena = guard.as_ref().ok_or("No scanned directory in cache")?;
+
+        let stats = analytics::compute_storage_analytics(arena, root_id, metric, top_ext);
+        let top_ext_label = stats
+            .top_extensions
+            .first()
+            .map_or("none", |e| e.extension.as_str());
+        let summary_text = format!(
+            "Storage analytics for '{}': {} files across {} dirs ({} disk / {} logical, {} slack [{:.1}%]), top ext: {}",
+            stats.root_path,
+            stats.total_files,
+            stats.total_dirs,
+            format_bytes(stats.total_disk_bytes),
+            format_bytes(stats.total_logical_bytes),
+            format_bytes(stats.total_slack_bytes),
+            stats.slack_percent,
+            top_ext_label
+        );
+        let payload = serde_json::to_value(&stats).map_err(|e| e.to_string())?;
+        Ok((summary_text, payload))
+    }
+
+    fn tool_check_storage_budget(&self, args: &Value) -> Result<(String, Value), String> {
+        let path = args.get("path").and_then(Value::as_str);
+        let metric = parse_metric(args.get("metric").and_then(Value::as_str))?;
+
+        let mut rules = if let Some(cfg) = args.get("config_path").and_then(Value::as_str) {
+            let cfg_path = self.policy.check_path_allowed(Path::new(cfg))?;
+            budget::load_budget_file(&cfg_path)?
+        } else {
+            BudgetRules::default()
+        };
+
+        if let Some(s) = args.get("max_total").and_then(Value::as_str) {
+            rules.max_total_bytes = Some(budget::parse_human_size(s)?);
+        }
+        if let Some(s) = args.get("max_bloat").and_then(Value::as_str) {
+            rules.max_bloat_bytes = Some(budget::parse_human_size(s)?);
+        }
+        if let Some(v) = args.get("max_bloat_ratio_percent").and_then(Value::as_f64) {
+            rules.max_bloat_ratio_percent = Some(v);
+        }
+        if let Some(s) = args.get("max_single_file").and_then(Value::as_str) {
+            rules.max_single_file_bytes = Some(budget::parse_human_size(s)?);
+        }
+        if let Some(v) = args.get("min_health_score").and_then(Value::as_u64) {
+            rules.min_health_score = Some(v.min(100) as u8);
+        }
+        if let Some(v) = args.get("min_free_percent").and_then(Value::as_f64) {
+            rules.min_volume_free_percent = Some(v);
+        }
+
+        let root_id = self.resolve_arena_root(path)?;
+        let guard = self.arena.read();
+        let arena = guard.as_ref().ok_or("No scanned directory in cache")?;
+
+        let result = budget::evaluate_budget(arena, root_id, metric, &rules);
+        let summary_text = if result.passed {
+            format!(
+                "Storage budget PASSED for '{}' ({} rule(s) checked, health {}/100)",
+                result.root_path, result.rules_checked, result.health_score
+            )
+        } else {
+            format!(
+                "Storage budget FAILED for '{}' ({} violation(s) across {} rule(s))",
+                result.root_path,
+                result.violations.len(),
+                result.rules_checked
+            )
+        };
+        let payload = serde_json::to_value(&result).map_err(|e| e.to_string())?;
+        Ok((summary_text, payload))
+    }
+
+    fn tool_export_csv_report(&self, args: &Value) -> Result<(String, Value), String> {
+        self.policy.check_write_allowed()?;
+
+        let out_str = args
+            .get("output_path")
+            .and_then(Value::as_str)
+            .ok_or("Missing required argument: 'output_path'")?;
+        let out_path = self.policy.check_path_allowed(Path::new(out_str))?;
+        let path = args.get("path").and_then(Value::as_str);
+        let metric = parse_metric(args.get("metric").and_then(Value::as_str))?;
+        let limit = args
+            .get("limit")
+            .and_then(Value::as_u64)
+            .map_or(500, |v| v as usize)
+            .clamp(1, 50_000);
+
+        let root_id = self.resolve_arena_root(path)?;
+        let guard = self.arena.read();
+        let arena = guard.as_ref().ok_or("No scanned directory in cache")?;
+
+        let csv = report::render_csv_report(arena, root_id, metric, limit);
+        if let Some(parent) = out_path.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            std::fs::create_dir_all(parent)
+                .map_err(|e| format!("Failed creating output directory: {e}"))?;
+        }
+        std::fs::write(&out_path, &csv)
+            .map_err(|e| format!("Failed writing CSV report {}: {e}", out_path.display()))?;
+
+        let summary_text = format!(
+            "Exported CSV storage report ({}) to '{}'",
+            format_bytes(csv.len() as u64),
+            out_path.display()
+        );
+        let payload = json!({
+            "output_path": out_path.to_string_lossy(),
+            "report_bytes": csv.len()
         });
         Ok((summary_text, payload))
     }

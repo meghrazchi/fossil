@@ -1,5 +1,7 @@
+pub mod analytics;
 pub mod archive;
 pub mod arena;
+pub mod budget;
 pub mod classify;
 pub mod cleanup;
 pub mod grouping;

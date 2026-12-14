@@ -2,6 +2,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use fossil_core::analytics::{self, StorageAnalytics};
 use fossil_core::archive::{self, ArchiveResult};
 use fossil_core::arena::{FileArena, NodeId, ScanWarning, SizeMetric};
 use fossil_core::classify::FileCategory;
@@ -796,5 +797,38 @@ pub fn export_html_report(
     let html = report::render_html_report(arena, root_id, metric);
     std::fs::write(&output_path, html)
         .map_err(|e| format!("Failed writing HTML report to {output_path}: {e}"))?;
+    Ok(output_path)
+}
+
+#[tauri::command]
+pub fn get_storage_analytics(
+    root_id: NodeId,
+    metric: SizeMetric,
+    top_extensions: Option<usize>,
+    state: State<'_, AppState>,
+) -> Result<StorageAnalytics, String> {
+    let guard = state.arena.read();
+    let arena = guard.as_ref().ok_or("No active scan")?;
+    Ok(analytics::compute_storage_analytics(
+        arena,
+        root_id,
+        metric,
+        top_extensions.unwrap_or(20),
+    ))
+}
+
+#[tauri::command]
+pub fn export_csv_report(
+    root_id: NodeId,
+    metric: SizeMetric,
+    output_path: String,
+    limit: Option<usize>,
+    state: State<'_, AppState>,
+) -> Result<String, String> {
+    let guard = state.arena.read();
+    let arena = guard.as_ref().ok_or("No active scan")?;
+    let csv = report::render_csv_report(arena, root_id, metric, limit.unwrap_or(1000));
+    std::fs::write(&output_path, csv)
+        .map_err(|e| format!("Failed writing CSV report to {output_path}: {e}"))?;
     Ok(output_path)
 }

@@ -329,3 +329,29 @@ export async function exportHtmlReport(
     outputPath,
   });
 }
+
+export async function getStorageAnalytics(
+  rootId: number,
+  metric: SizeMetric,
+  topExtensions = 20,
+): Promise<import('./types').StorageAnalytics> {
+  return invoke<import('./types').StorageAnalytics>('get_storage_analytics', {
+    rootId,
+    metric,
+    topExtensions,
+  });
+}
+
+export async function exportCsvReport(
+  rootId: number,
+  metric: SizeMetric,
+  outputPath: string,
+  limit = 1000,
+): Promise<string> {
+  return invoke<string>('export_csv_report', {
+    rootId,
+    metric,
+    outputPath,
+    limit,
+  });
+}

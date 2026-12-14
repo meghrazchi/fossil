@@ -358,7 +358,7 @@ fn html_escape(input: &str) -> String {
     out
 }
 
-fn format_bytes(bytes: u64) -> String {
+pub(crate) fn format_bytes(bytes: u64) -> String {
     const UNITS: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];
     let mut val = bytes as f64;
     let mut unit = 0usize;
@@ -370,6 +370,72 @@ fn format_bytes(bytes: u64) -> String {
         format!("{bytes} B")
     } else {
         format!("{val:.1} {}", UNITS[unit])
+    }
+}
+
+/// Renders an RFC-4180 CSV report of the largest files in the scanned subtree.
+#[must_use]
+pub fn render_csv_report(
+    arena: &FileArena,
+    root_id: NodeId,
+    metric: SizeMetric,
+    limit: usize,
+) -> String {
+    let (_, files) = grouping::get_largest_files(
+        arena,
+        root_id,
+        metric,
+        None,
+        None,
+        None,
+        None,
+        0,
+        limit.clamp(1, 50_000),
+    );
+
+    let mut out = String::with_capacity(files.len() * 96 + 128);
+    out.push_str(
+        "rank,kind,name,path,logical_bytes,disk_bytes,category,extension,modified_epoch\r\n",
+    );
+
+    for (idx, f) in files.iter().enumerate() {
+        let ext = f
+            .name
+            .rsplit_once('.')
+            .map(|(_, e)| e.to_ascii_lowercase())
+            .unwrap_or_default();
+        let _ = write!(
+            out,
+            "{},file,{},{},{},{},{},{},{}\r\n",
+            idx + 1,
+            csv_escape(&f.name),
+            csv_escape(&f.path),
+            f.logical_size,
+            f.disk_size,
+            csv_escape(f.category.as_key()),
+            csv_escape(&ext),
+            f.modified_ts,
+        );
+    }
+
+    out
+}
+
+fn csv_escape(field: &str) -> String {
+    if field.contains([',', '"', '\r', '\n']) {
+        let mut out = String::with_capacity(field.len() + 2);
+        out.push('"');
+        for ch in field.chars() {
+            if ch == '"' {
+                out.push_str("\"\"");
+            } else {
+                out.push(ch);
+            }
+        }
+        out.push('"');
+        out
+    } else {
+        field.to_owned()
     }
 }
 
@@ -414,5 +480,12 @@ mod tests {
             html_escape("clip_<test>\"&'.mp4"),
             "clip_&lt;test&gt;&quot;&amp;&#39;.mp4"
         );
+
+        let csv = render_csv_report(&arena, 0, SizeMetric::Logical, 50);
+        assert!(csv.starts_with(
+            "rank,kind,name,path,logical_bytes,disk_bytes,category,extension,modified_epoch\r\n"
+        ));
+        assert!(csv.contains("bundle.js"));
+        assert_eq!(csv_escape("a,b\"c"), "\"a,b\"\"c\"");
     }
 }
